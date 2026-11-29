@@ -166,12 +166,12 @@ one event in parallel; concurrent Git Bash (MSYS2) start-ups intermittently die 
 guards included (issue #77). So `hooks/hooks.json` has **one bash entry per event**:
 
 - **SessionStart** → `tools/hooks/sessionstart.sh`: runs the BCQuality, AL tool, ALCops, npx,
-  python, rules, routing, git branch policy, CLAUDE.md freshness, VS Code workspace, Business Central Issue link and heartbeat scripts as background jobs of that one process, each
+  python, rules, routing, git branch policy, CLAUDE.md freshness, VS Code workspace, Business Central Issue link, waiting rule and heartbeat scripts as background jobs of that one process, each
   with its own timeout, and merges their `additionalContext` into one JSON payload (pure bash,
   no python). `tools/environment/git-bash-check.ps1` stays a separate PowerShell hook.
 - **PreToolUse** (no matcher) → `tools/hooks/pretooluse.sh`: starts `metrics/alive.sh` in the
   background, then routes by `tool_name` — Read to the read-guard, Bash/PowerShell to al-go-guard
-  then the read-guard, Write/Edit to conductor-guard, al-go-guard, then main-thread-guard (first
+  then the read-guard and wait-guard, Write/Edit to conductor-guard, al-go-guard, then main-thread-guard (first
   deny wins), `mcp__plugin_bc-dev_freshdesk__*`
   to `freshdesk-guard` (allowlist, per-session cap, `createTicketNote` → human ask, private
   only; kill switch `ALDC_FRESHDESK_GUARD_DISABLE=1`), `mcp__plugin_bc-dev_businesscentral__*`
@@ -179,10 +179,15 @@ guards included (issue #77). So `hooks/hooks.json` has **one bash entry per even
   → human ask; kill switch
   `ALDC_BC_GUARD_DISABLE=1`), Task/Agent to `issue/run_guard.sh` (a conductor run starts
   only once the Business Central Issue was asked; kill switch
-  `ALDC_ISSUE_RUN_GUARD_DISABLE=1`). Other tools: silent.
+  `ALDC_ISSUE_RUN_GUARD_DISABLE=1`), Monitor to `wait-guard`, and other tools to `wait-guard`
+  only while a wait is armed (`tools/wait-guard/`; kill switch `DSC_WAIT_GUARD_DISABLE=1`).
+  Otherwise silent.
+- **PostToolUse** (matcher `Bash|PowerShell`) → `tools/wait-guard/posttooluse_hook.sh`: when a
+  command is moved to the background, it arms the agent for 30 minutes so the agent ends its
+  turn instead of polling. Kill switch `DSC_WAIT_GUARD_DISABLE=1`.
 - **SessionEnd**, **SubagentStop**: one script each, unchanged.
 
-A new hook script goes into the matching dispatcher, never as a new `hooks.json` entry.
+A new hook script goes into the matching dispatcher, never as a second `hooks.json` entry for an event that has a dispatcher; `PostToolUse` has exactly one entry (the wait guard), so nothing starts in parallel there.
 Self-test: `bash tools/hooks/test_dispatchers.sh`.
 
 ## Git branches and AL-Go release inputs

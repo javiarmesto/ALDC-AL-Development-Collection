@@ -208,7 +208,7 @@ claude-plugin/
 ├── skills/                # 15 knowledge skills (auto-loaded by agents)
 ├── rules-templates/       # AL coding rules copied by /bc-dev:al-initialize
 ├── hooks/hooks.json       # one dispatcher per event: SessionStart preconditions (rules, BCQuality, AL CLI,
-│                          #   Node/npx, python) and PreToolUse guards via tools/hooks/; SessionEnd/SubagentStop metrics
+│                          #   Node/npx, python) and PreToolUse guards via tools/hooks/ and a PostToolUse wait guard; SessionEnd/SubagentStop metrics
 ├── .mcp.json              # MCP server config (al-mcp, nab-al-tools, freshdesk)
 ├── CLAUDE.md              # Plugin-level guidance loaded by Claude Code
 └── README.md              # This file

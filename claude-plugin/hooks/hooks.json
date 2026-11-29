@@ -39,6 +39,23 @@
         ]
       }
     ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cmd",
+            "args": [
+              "/c",
+              "${CLAUDE_PLUGIN_ROOT}/tools/environment/run-bash.cmd",
+              "${CLAUDE_PLUGIN_ROOT}/tools/wait-guard/posttooluse_hook.sh"
+            ],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "SessionEnd": [
       {
         "hooks": [

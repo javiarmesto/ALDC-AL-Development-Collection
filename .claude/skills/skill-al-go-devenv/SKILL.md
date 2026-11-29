@@ -48,8 +48,9 @@ pwsh -NoProfile -File "$T/create-devenv.ps1" -RepoRoot <repo root> [-ContainerNa
   that configuration starts working instead of a second one being added.
 - Password: `-Password`, else `$ALDC_DEVENV_PASSWORD`, else `P@ssw0rd123` (the container's SQL
   rejects trivial passwords). Local and disposable — never a shared server's credential.
-- Wait for the log's marker in the background (`run_in_background`), never with sleep loops:
-  `until grep -qa "ALDC-DEVENV-\(DONE\|FAILED\)" "<log>"; do sleep 15; done`. A transient
+- Wait for the log's marker with one bounded loop started in the background (`run_in_background`), then end your turn — no sleep polls, no `Monitor`:
+  `timeout 5400 bash -c 'until grep -qa "ALDC-DEVENV-\(DONE\|FAILED\)" "<log>"; do sleep 15; done'`
+  (exit code 124 = no marker after 90 minutes: show the last ~30 log lines and stop). A transient
   `Timeout downloading file` is retried by BcContainerHelper itself — keep waiting.
 - `ALDC-DEVENV-FAILED` → show the last ~30 log lines and stop; do not retry blindly.
   AL-Go's script catches its own errors and only prints `Error: …`, so the launcher reads the

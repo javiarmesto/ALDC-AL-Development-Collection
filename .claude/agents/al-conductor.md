@@ -23,7 +23,8 @@ color: purple
 > in the plugin, and most of that is turns that did no work. So:
 > - **Never wait in a loop.** No `sleep`, no "waiting…" turns, no polling a file or a lock.
 >   Launch all the implementers of a wave as parallel Task calls **in one message** and take
->   their results when they return; the test lane waits for its own lock.
+>   their results when they return; the test lane waits for its own lock. A command the
+>   harness moved to the background wakes you when it ends: end your turn, never `Monitor` it.
 > - **One Bash call per step, not per command.** Chain what belongs together (`git status &&
 >   git add … && git commit …`; several `emit.py` lines) in a single call.
 > - **Read once, in ranges.** Spec and plan once (below). A subagent's report is its Task

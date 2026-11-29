@@ -24,6 +24,8 @@ export ALDC_FRESHDESK_DIR="$T/freshdesk"
 unset ALDC_READ_GUARD_DISABLE ALDC_MAIN_THREAD_GUARD_DISABLE ALDC_FAST_PATH_DISABLE ALDC_SESSIONSTART_SCRIPTS
 unset ALDC_FRESHDESK_GUARD_DISABLE ALDC_FRESHDESK_SESSION_LIMIT ALDC_FRESHDESK_GUARD_NO_METRICS
 unset ALDC_BC_GUARD_DISABLE ALDC_ISSUE_RUN_GUARD_DISABLE
+export DSC_WAIT_GUARD_DIR="$T/wait-guard"
+unset DSC_WAIT_GUARD_DISABLE
 
 FAIL=0
 ok()   { echo "ok   $1"; }
@@ -258,6 +260,27 @@ reason="$(json_get "$out" hookSpecificOutput.permissionDecisionReason 2>/dev/nul
   || bad "crashing guard (rc=$rc, reason='$reason')"
 
 echo
+echo "=== pretooluse.sh: wait guard (no sleep polls, no wait without a time limit) ==="
+WGA="$T/wait-guard-armed"; mkdir -p "$WGA"
+printf '{"armed_at": %s, "prompt_id": ""}' "$(date +%s)" > "$WGA/wg1.json"
+UNTIL='until grep -q done log; do sleep 5; done'
+shellcall() { printf '{"hook_event_name":"PreToolUse","session_id":"wg1","tool_name":"%s","tool_input":{"command":"%s"}}' "$1" "$2"; }
+pre "wait guard denies an unbounded until loop" DENY "$(shellcall Bash "$UNTIL")" "no time limit"
+pre "wait guard: a plain git status is silent" SILENT "$(shellcall Bash 'git status')"
+export DSC_WAIT_GUARD_DIR="$WGA"
+pre "wait guard denies a Monitor while a wait is armed" DENY \
+  '{"hook_event_name":"PreToolUse","session_id":"wg1","tool_name":"Monitor","tool_input":{}}' "wasted turn"
+WGO="$T/wait-guard-other"; mkdir -p "$WGO"
+printf '{"armed_at": %s, "prompt_id": ""}' "$(date +%s)" > "$WGO/someone-else.json"
+export DSC_WAIT_GUARD_DIR="$WGO"
+pre "a wait armed by another agent does not deny this Monitor" SILENT \
+  '{"hook_event_name":"PreToolUse","session_id":"wg1","tool_name":"Monitor","tool_input":{}}'
+export DSC_WAIT_GUARD_DIR="$T/wait-guard"
+out="$(printf '%s' "$(shellcall Bash "$UNTIL")" | DSC_WAIT_GUARD_DISABLE=1 bash "$PRE")"
+[ -z "$out" ] && ok "wait guard kill switch (DSC_WAIT_GUARD_DISABLE=1) is silent" \
+  || bad "wait guard kill switch (got: ${out:0:120})"
+
+echo
 echo "=== sessionstart.sh: merge ==="
 S="$T/ss"; mkdir -p "$S"
 # emit() as in tools/al-cli/ensure-alcops.sh (backslash/quote literals built with octal escapes).
@@ -354,6 +377,10 @@ elif [ "$vrc" -eq 0 ] && printf '%s' "$ctx" | grep -q "ALDC routing" && printf '
 else
   bad "real rules + routing merge: ${out:0:300}"
 fi
+
+out="$(cd "$WS" && ALDC_SESSIONSTART_SCRIPTS="5 wait-guard/rule_hook.sh SessionStart" bash "$SS" SessionStart </dev/null)"
+printf '%s' "$out" | grep -q "DSC waiting rule" && ok "SessionStart merge contains the waiting rule" \
+  || bad "SessionStart waiting rule: ${out:0:200}"
 
 echo
 [ "$FAIL" -eq 0 ] && echo "ALL PASS" || echo "SOME FAILED"
