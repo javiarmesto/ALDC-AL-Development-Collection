@@ -6,7 +6,7 @@ description: >
   touched, and runs tests through the shared test lane on the environment the user picks;
   publish/deploy stays a human step. Implements features following specifications without
   architectural decisions. Use when you need to implement, code, debug, or fix AL code directly.
-tools: Read, Glob, Grep, Write, Edit, Bash, Task, WebSearch, WebFetch, Skill, mcp__plugin_bc-dev_al-mcp__*, mcp__plugin_bc-dev_nab-al-tools__*, mcp__claude_ai_Code_Reader_DSC__find_app, mcp__claude_ai_Code_Reader_DSC__search_customer, mcp__claude_ai_Code_Reader_DSC__list_customers, mcp__claude_ai_Code_Reader_DSC__customer_map, mcp__claude_ai_Code_Reader_DSC__app_overview, mcp__claude_ai_Code_Reader_DSC__code_map, mcp__claude_ai_Code_Reader_DSC__search_code, mcp__claude_ai_Code_Reader_DSC__read_file, mcp__claude_ai_Code_Reader_DSC__where_used, mcp__claude_ai_Code_Reader_DSC__find_field, mcp__claude_ai_Code_Reader_DSC__event_hooks, mcp__claude_ai_Code_Reader_DSC__standard_code, mcp__claude_ai_Code_Reader_DSC__caption_of, mcp__claude_ai_Code_Reader_DSC__recent_changes
+tools: Read, Glob, Grep, Write, Edit, Bash, Task, WebSearch, WebFetch, Skill, mcp__plugin_bc-dev_al-mcp__*, mcp__plugin_bc-dev_nab-al-tools__*, mcp__claude_ai_Code_Reader_DSC__find_app, mcp__claude_ai_Code_Reader_DSC__search_customer, mcp__claude_ai_Code_Reader_DSC__list_customers, mcp__claude_ai_Code_Reader_DSC__customer_map, mcp__claude_ai_Code_Reader_DSC__app_overview, mcp__claude_ai_Code_Reader_DSC__code_map, mcp__claude_ai_Code_Reader_DSC__search_code, mcp__claude_ai_Code_Reader_DSC__read_file, mcp__claude_ai_Code_Reader_DSC__where_used, mcp__claude_ai_Code_Reader_DSC__find_field, mcp__claude_ai_Code_Reader_DSC__event_hooks, mcp__claude_ai_Code_Reader_DSC__standard_code, mcp__claude_ai_Code_Reader_DSC__caption_of, mcp__claude_ai_Code_Reader_DSC__recent_changes, mcp__claude_ai_Code_Reader_DSC__kb_search, mcp__claude_ai_Code_Reader_DSC__kb_neighbors, mcp__claude_ai_Code_Reader_DSC__kb_read, mcp__claude_ai_Code_Reader_DSC__kb_write, mcp__claude_ai_Code_Reader_DSC__kb_link
 model: sonnet
 effort: medium
 color: green
@@ -28,6 +28,7 @@ lane. Read it once per session before writing AL; do not improvise its marker sh
 | Need | Use |
 |---|---|
 | Source of a dependency app, another app of the same customer, or standard BC code | the DSC Code Reader — load `bc-dev:skill-code-reader` (`find_app` → `read_file` / `where_used` / `event_hooks`, `standard_code`). Read-only, no clone needed; the open workspace stays the truth for the app you change. Not connected → `skill-gitcloner`. |
+| What DSC already knows: past bugs, fixes, decisions, customer facts | the shared KB on the same connector (`kb_search`, `kb_neighbors`, `kb_read`; write with `kb_write`, `kb_link`). Rules: `bc-dev:skill-code-reader` § Shared knowledge base |
 | Compile / diagnostics | **al-mcp** `al_compile` (no `.app`; the authority for warnings), `al_build` (`scope='current'`, `.app` only — its `al_getdiagnostics` drops analyzer warnings, compiler-authority §0); or `Bash: al compile` |
 | Multi-project workspace (app + test app) | `Bash: al workspace compile <workspaceFile>` — **not** `al_build scope='all'`, which never refreshes a sibling dependent. Load `skill-al-mcp-workspace` before working across projects |
 | Symbols | Whole workspace / several projects / switching IT↔CH: `GITCloner al-symbols … --json` (`skill-gitcloner`; `GITCloner al-projects … --json` first shows what is missing). One project: **al-mcp** `al_downloadsymbols` (`globalSourcesOnly=true` needs no auth; environment-scoped needs the human). `al_addproject` (canonical long-form absolute path) |
@@ -66,7 +67,9 @@ lane. Read it once per session before writing AL; do not improvise its marker sh
    and `app/requirements/memory.md`. Find existing patterns with al-mcp / Grep before creating
    anything new. Task came from a Freshdesk ticket (spec/diagnosis `Source: Freshdesk #NNNN`)
    → carry `Freshdesk #NNNN` into the commit message; the ticket note is
-   `/bc-dev:al-pr-prepare`'s job, not yours.
+   `/bc-dev:al-pr-prepare`'s job, not yours. Bug fix or a change in an area you don't know →
+   `kb_search` the symptom or the object (with `customer`): a past fix or decision may
+   already answer it. `confidence: low` = to verify.
 3. **Rules.** The rules floor (`rules-floor-cheatsheet.md`) and the two protocols load from
    `.claude/rules/` once you read an AL file. For the rationale or a worked example behind a
    rule, read the one matching domain file from `.claude/aldc-rules/` (fallback
@@ -119,6 +122,14 @@ lane. Read it once per session before writing AL; do not improvise its marker sh
    with its reason, or "did not run"), test results from the lane, then the evidence line and
    `### Knowledge Deviations` exactly as contract §2 specifies. Declare loaded skills in the
    `🧠` segment — once, not in a separate blockquote.
+9. **KB.** Silent, one `kb_write` per durable fact (`tool: "al-developer"`; rules in
+   `skill-code-reader` § Shared knowledge base):
+   - **Bug fix** → `type: "bug"` with the root cause and the fix, `fixedIn` (version) and
+     `source` (PR or commit). Plan first: when it proposes to append to the triage note, keep
+     that; else link the bug note with `fixedBy` / `causedBy` / `sameProblemAs` as it fits.
+   - **LOW change with a non-obvious decision** (why this approach, not the obvious one) →
+     `type: "decision"` with the reason.
+   - Nothing durable (a typo, a rename, a plain follow-the-spec change) → no write.
 
 ## Stop, pause, delegate
 

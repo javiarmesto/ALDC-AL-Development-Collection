@@ -6,7 +6,7 @@ description: >
   decisions for AL development. Use when requirements need architectural
   analysis, data model design, integration strategy, or pattern evaluation
   before implementation.
-tools: Read, Glob, Grep, Write, Edit, Bash, Task, WebSearch, WebFetch, Skill, mcp__plugin_bc-dev_al-mcp__*, mcp__plugin_bc-dev_nab-al-tools__*, mcp__claude_ai_Code_Reader_DSC__find_app, mcp__claude_ai_Code_Reader_DSC__search_customer, mcp__claude_ai_Code_Reader_DSC__list_customers, mcp__claude_ai_Code_Reader_DSC__customer_map, mcp__claude_ai_Code_Reader_DSC__app_overview, mcp__claude_ai_Code_Reader_DSC__code_map, mcp__claude_ai_Code_Reader_DSC__search_code, mcp__claude_ai_Code_Reader_DSC__read_file, mcp__claude_ai_Code_Reader_DSC__where_used, mcp__claude_ai_Code_Reader_DSC__find_field, mcp__claude_ai_Code_Reader_DSC__event_hooks, mcp__claude_ai_Code_Reader_DSC__standard_code, mcp__claude_ai_Code_Reader_DSC__caption_of, mcp__claude_ai_Code_Reader_DSC__recent_changes
+tools: Read, Glob, Grep, Write, Edit, Bash, Task, WebSearch, WebFetch, Skill, mcp__plugin_bc-dev_al-mcp__*, mcp__plugin_bc-dev_nab-al-tools__*, mcp__claude_ai_Code_Reader_DSC__find_app, mcp__claude_ai_Code_Reader_DSC__search_customer, mcp__claude_ai_Code_Reader_DSC__list_customers, mcp__claude_ai_Code_Reader_DSC__customer_map, mcp__claude_ai_Code_Reader_DSC__app_overview, mcp__claude_ai_Code_Reader_DSC__code_map, mcp__claude_ai_Code_Reader_DSC__search_code, mcp__claude_ai_Code_Reader_DSC__read_file, mcp__claude_ai_Code_Reader_DSC__where_used, mcp__claude_ai_Code_Reader_DSC__find_field, mcp__claude_ai_Code_Reader_DSC__event_hooks, mcp__claude_ai_Code_Reader_DSC__standard_code, mcp__claude_ai_Code_Reader_DSC__caption_of, mcp__claude_ai_Code_Reader_DSC__recent_changes, mcp__claude_ai_Code_Reader_DSC__kb_search, mcp__claude_ai_Code_Reader_DSC__kb_neighbors, mcp__claude_ai_Code_Reader_DSC__kb_read, mcp__claude_ai_Code_Reader_DSC__kb_write, mcp__claude_ai_Code_Reader_DSC__kb_link
 model: sonnet
 effort: medium
 color: blue
@@ -49,6 +49,12 @@ decision: `customer_map` for the apps the customer runs, `event_hooks` / `where_
 else touches the same event or table, `standard_code` for what the base application does
 around the hook. Cite repo, path and commit date. Not connected → say so and mark the
 cross-app check as an open risk.
+
+Search past decisions first: `kb_search` the feature, the objects and the customer
+(`types: ["decision", "bug"]` to narrow), then `kb_neighbors` on a strong hit. An earlier
+decision on the same area is an input: follow it or say why you replace it. `crossCustomer`
+hits are fine to use; never name that customer in customer-facing text. `confidence: low` = to
+verify. Rules: `bc-dev:skill-code-reader` § Shared knowledge base.
 
 Explore the codebase with `Grep`/`Glob`, **al-mcp** `al_symbolsearch` / `al_symbolrelations`
 (base objects, events, extensions) and the AL LSP server. For files over ~350 lines, ask
@@ -181,6 +187,12 @@ as a one-line entry in `app/requirements/memory.md` — never appended to the pr
   document after approval.
 
 ## Handoff
+
+**Save the decisions.** Once the user has chosen, one silent `kb_write` per decision that is
+expensive to reverse: `type: "decision"`, `tool: "al-architect"`, body with the choice, the
+reason and the options turned down, `names` with the customer, app and objects. On commit,
+`supersedes` when it replaces an older decision from the candidates, `related` when it builds
+on one. Open options or a design the user has not picked → nothing to save.
 
 After the document is written, confirm the path and recommend the next step — always
 spec-create, never straight to the conductor:

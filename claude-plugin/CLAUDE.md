@@ -142,7 +142,7 @@ The AL toolchain is the **AL command-line tool (ALTool / `al`)**, installable as
 | **Auth (cloud/AAD)** | **al-mcp** `al_auth_login`/`al_auth_logout`, or `Bash: al auth login`/`logout`. Usually unnecessary — `al_downloadsymbols`/`al_publish`/`al_run_tests` default to `useInteractiveLogin=true` and handle it inline. |
 | **Freshdesk tickets** (dsc-group.freshdesk.com) | **freshdesk** MCP (`mcp__plugin_bc-dev_freshdesk__*`), opt-in via the developer's own `FRESHDESK_API_KEY` — load `bc-dev:skill-freshdesk` first (setup, call budget, read/note templates). Read one ticket by number, once; write only confirmed private notes, never a reply. `tools/freshdesk-guard/` enforces the allowlist and the per-session cap. |
 | **DSC's own Business Central** (Issues, Tasks, Projects, booked hours, an Issue's Markdown notes and attached files, AppSource object ID ranges) | **businesscentral** MCP (`mcp__plugin_bc-dev_businesscentral__*`): DSC tenant, `Production`, company `DSC GROUP SRL`, configuration `OPERATIONS`, the developer's own sign-in. **Read-only** (`tools/bc-guard/` denies everything but `List_` actions), with one confirmed write. Load `bc-dev:skill-bc-issue` first: it finds the Issue a piece of work belongs to, links the session to it (`emit.py AldcIssue`) and reads the estimate, booked hours, Markdown notes and attached Teams/SharePoint files on it (file list and link; the content needs a Microsoft 365 connector or the user). `bc-dev:skill-app-id-range` claims the object ID range of an AppSource app from the Product Ranges register — the guard turns that one call into a user prompt. Never a customer's Business Central. |
-| **Code outside the workspace** (a dependency app, the customer's other apps, standard BC) | **DSC Code Reader** — DSC's organisation connector (`mcp__claude_ai_Code_Reader_DSC__*`), not a plugin server: load `bc-dev:skill-code-reader`. Read-only by rule; its issue tools are never used. Not connected → `skill-gitcloner`. |
+| **Code outside the workspace** (a dependency app, the customer's other apps, standard BC) | **DSC Code Reader** — DSC's organisation connector (`mcp__claude_ai_Code_Reader_DSC__*`), not a plugin server: load `bc-dev:skill-code-reader`. Read-only by rule; its issue tools are never used. Not connected → `skill-gitcloner`. The same connector serves the **shared knowledge base** (`kb_search` first, `kb_write` the root cause, decision or customer fact at the end, silently): rules in `skill-code-reader`. |
 | **Debug / snapshot / CPU profile** | **VS Code only** (AL debugger, snapshot debugging, CPU profiler) — a human step, not an agent tool on this surface. |
 
 > Steer away from waste, don't ban tools: prefer **al-mcp** for symbol facts (it's grounded and cheaper than re-reading files), but `microsoft-docs`/`context7`/`WebSearch` remain fair game for conceptual gaps. Flag what you genuinely can't resolve rather than burning turns on trial-and-error tool bursts.
@@ -279,7 +279,9 @@ telemetry and the prediction model join on one key.
 
 `skill-code-reader` and the `tools:` lists of `al-architect`, `al-developer`, `al-triage`
 and `al-planning-subagent` use DSC's organisation connector
-(`mcp__claude_ai_Code_Reader_DSC__*`, a read-only subset — never its issue tools). It is **not**
+(`mcp__claude_ai_Code_Reader_DSC__*`, a read-only subset — never its issue tools — plus the
+shared knowledge base: `kb_search`/`kb_neighbors`/`kb_read` for those four and `al-conductor`,
+`kb_write`/`kb_link` for all of them except `al-planning-subagent`). It is **not**
 in `.mcp.json`: a plugin entry on the same URL displaces the working organisation connector
 (verified with a local entry), and Claude Code cannot sign in to it yet — the Entra app
 `dsc-code-reader-claude-connector` has no public-client redirect `http://localhost:<port>/callback`.

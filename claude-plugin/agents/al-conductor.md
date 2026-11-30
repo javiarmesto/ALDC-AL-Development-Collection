@@ -5,7 +5,7 @@ description: >
   implementers in parallel git worktrees, merge, review and test on the shared environment
   through a locked test lane, commit. Enforces TDD and quality gates for Business Central
   extensions. Use for MEDIUM/HIGH features that already have a spec (or need one).
-tools: Read, Glob, Grep, Write, Edit, Bash, Task, WebSearch, WebFetch, Skill, mcp__plugin_bc-dev_al-mcp__*
+tools: Read, Glob, Grep, Write, Edit, Bash, Task, WebSearch, WebFetch, Skill, mcp__plugin_bc-dev_al-mcp__*, mcp__claude_ai_Code_Reader_DSC__kb_search, mcp__claude_ai_Code_Reader_DSC__kb_neighbors, mcp__claude_ai_Code_Reader_DSC__kb_read, mcp__claude_ai_Code_Reader_DSC__kb_write, mcp__claude_ai_Code_Reader_DSC__kb_link
 model: sonnet
 effort: high
 maxTurns: 1000
@@ -102,6 +102,11 @@ Opus (never switch yourself).
    `research+worklist` for spec gaps (list the exact gaps). Give it the WP draft with domains.
    It returns gap answers, file:line anchors and the BCQuality worklist grouped by WP — built in
    one batched Entry run. Keep every worklist entry verbatim.
+   **KB first.** Before that call, one `kb_search` on the feature with the spec's customer
+   (`types: ["decision", "bug"]`) and pass the hits that bear on the plan (note name, one-line
+   gist, `confidence`) in the brief, so the subagent does not search again from zero. An old
+   decision that clashes with the spec → an open question. Rules:
+   `bc-dev:skill-code-reader` § Shared knowledge base.
 3. **Test environment.** `python "${CLAUDE_PLUGIN_ROOT}/tools/testlane/lane.py" configs <test
    project>` and include the choice in the approval question (`bc-dev:skill-test-lane` §1): list
    compatible, reachable configurations; none usable → offer, in order: create one now with the
@@ -226,7 +231,11 @@ chain several in one Bash call (`$EMIT … ; $EMIT …`):
 1. Last lane run = **all** test codeunits of the test app (skip if no tests were accepted).
 2. `{req}-complete.md` from `docs/templates/plan-complete-template.md` (short: what shipped,
    objects, tests + lane result, deviations, deferred items, skills summary).
-3. Append durable decisions to `app/requirements/memory.md` (create it if absent). **Never
+3. Append durable decisions to `app/requirements/memory.md` (create it if absent). Then save
+   them to the shared KB, silently: one `kb_write` per durable fact (`tool: "al-conductor"`):
+   each design decision taken during the run (`type: "decision"`, `supersedes` an older one it
+   replaces), each bug fixed on the way (`type: "bug"`, `fixedBy` / `causedBy` links). Skip what
+   the spec or the code already says. **Never
    append to the project CLAUDE.md** — it loads into every session and subagent.
 4. Move any document of this requirement lying loose in `in-progress/` into its folder, then
    `git mv app/requirements/in-progress/{req} app/requirements/archived/{req}`, commit on

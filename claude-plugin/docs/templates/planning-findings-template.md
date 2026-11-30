@@ -24,6 +24,10 @@ no other structure. No code blocks in findings — describe and link to files.
 *(One entry per gap the Conductor listed.)*
 - **{gap}** — {verified answer}; source: {al_symbolsearch result | file:line}
 
+### Known from the KB
+*(kb_search hits that bear on the plan; drop the section when there are none.)*
+- **{note name}** ({bug | decision | customer | app | object}, confidence {high | medium | low = to verify}{, other customer}) — {one-line gist} — matters for WP-{n}
+
 ### Anchors for Implementers
 - `{exact/path/File.Codeunit.al}:{start}-{end}` — {procedure/trigger} — touched by WP-{n}
 
