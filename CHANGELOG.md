@@ -1,5 +1,19 @@
 # ALDC Changelog
 
+## [Claude Code plugin 6.0.2] - 2026-12-01
+
+Fewer duplicates between ALDC, aldc-verify and BCQuality. `aldc` and `aldc-extras` move to 6.0.2.
+
+### Fixed
+- **The certified review's cost was missing from the run total.** `factory.js` runs `certified-review.js` as a shell step and recorded its cost as 0. That review starts one `claude -p` per BCQuality leaf: about 3.4 USD and 5 minutes per run (19 leaves) in the phase 6 evals, so a run reported at 5.53 USD really cost about 8.9 USD. The runner now reads the cost from the review's summary line, records it on the `certified` step with the verdict file, and counts it in `factory-run.json`.
+- **A false "aldc-verify is enabled 2 times" warning.** The session hook counted every installed copy of aldc-verify, including project-scope copies installed for other folders. It now counts a user-scope copy, and a project- or local-scope copy only inside its own project, unless that project's settings disable it.
+
+### Added
+- **`external.bcquality.disabledLeaves` in `aldc.yaml`.** A comma-separated list of BCQuality review leaves the project never needs (for example finance or reporting in an app without posting or reports). `certified-review.js` passes them to BCQuality's `Resolve-SkillWorklist` as disabled skills, so the report lists each one in `skipped-sub-skills` with reason `configuration`. The list is chosen per project by a person. ALDC does not derive it from the diff: BCQuality's `al-code-review` contract forbids the orchestrator to filter leaves by task content, and each leaf decides its own applicability.
+
+### Changed
+- **Marketplace:** `aldc-verify` is pinned to `v0.4.2`. That release stops injecting its own instructions into `aldc:*` subagents (ALDC states its own flow) and lets `/al-go` reuse a current certified review instead of running it again.
+
 ## [Claude Code plugin 6.0.1] - 2026-11-28
 
 ### Fixed

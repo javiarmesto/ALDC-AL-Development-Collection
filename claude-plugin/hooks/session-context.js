@@ -49,7 +49,7 @@ function warnings(cwd, mode = runtime.autonomy(cwd)) {
     out.push(`The installed BCQuality (${runtime.bcqualityProvenance(runtime.bcqualityRoot()).version || 'unknown version'}) has no al-knowledge skill: Architect and Spec can only use a manual article selection. Update to the official plugin (1.9.0 or later): ${BCQ_INSTALL.join(', then ')}.`);
   // 5.5.0: aldc-verify and bcquality are declared dependencies, but an install can end in exit 0 without them
   // (phase 0, spike D), so the session still checks and names the fix.
-  const verify = runtime.enabledPluginIds('aldc-verify');
+  const verify = runtime.enabledPluginIds('aldc-verify', cwd);
   if (verify && !verify.length)
     out.push('aldc-verify is not installed or is disabled, although aldc requires it: ALDC has no compile/analyzer evidence for its phases. Reinstall with `claude plugin install aldc@aldc-marketplace` (it brings aldc-verify), then restart Claude Code.');
   else if (verify && verify.length > 1)

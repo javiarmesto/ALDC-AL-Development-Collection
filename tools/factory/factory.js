@@ -94,6 +94,13 @@ const P = {
 };
 
 // ── The run ───────────────────────────────────────────────────────────────────────
+/** Cost and verdict file from certified-review.js's summary line (`… | 3.41 USD | <verdict.json>`); 0 when absent. */
+function certifiedSpend(stdout) {
+  const line = String(stdout || '').split(/\r?\n/).reverse().find((l) => /^BCQuality certified review:/.test(l)) || '';
+  const m = line.match(/\|\s*([0-9]+(?:\.[0-9]+)?)\s*USD\s*\|\s*(\S+\.verdict\.json)?/);
+  return { usd: m ? Number(m[1]) : 0, verdict: m && m[2] ? m[2] : null };
+}
+
 async function runFactory(opts) {
   const project = path.resolve(opts.project || '.');
   const req = opts.req;
@@ -134,7 +141,7 @@ async function runFactory(opts) {
     const r = spawnSync(command, { cwd: project, shell: true, encoding: 'utf8', timeout: 20 * 60e3, maxBuffer: 64 << 20 });
     const output = ((r.stdout || '') + (r.stderr || '')).slice(-6000);
     note(kind, { command, exit: r.status, result: r.status === 0 ? 'pass' : 'fail' });
-    return { ok: r.status === 0, output };
+    return { ok: r.status === 0, output, stdout: r.stdout || '' };
   }
   /** verify (and test) until green, sending failures to one integrator; false after the last try. */
   async function greenOrFix(label) {
@@ -326,7 +333,9 @@ async function runFactory(opts) {
     // 5d. Standards axis last, so the certified verdict covers the final code.
     if (commands.certified) {
       const c = shell('certified', commands.certified.replaceAll('{base}', base || 'main'));
-      note('certified', { result: c.ok ? 'certified' : 'not-certified' });
+      // 6.0.2: the certified review spends model money in its own claude -p calls; count it in the run.
+      const spend = certifiedSpend(c.stdout);
+      note('certified', { result: c.ok ? 'certified' : 'not-certified', cost: spend.usd, ...(spend.verdict ? { verdict: spend.verdict } : {}) });
     } else note('certified', { result: 'not-run', reason: 'no certified command for this host' });
     // 6. Final report, written by a role from the files.
     if (!fs.existsSync(path.join(dir, `${req}-complete.md`))) await step('reporter', { prompt: P.reporter(req, dir) });
@@ -369,4 +378,4 @@ async function main(argv) {
 }
 
 if (require.main === module) main(process.argv).then((code) => { process.exitCode = code; });
-module.exports = { runFactory, sharedEntries, reviewReport, validationReport, gating, Blocked, main };
+module.exports = { certifiedSpend, runFactory, sharedEntries, reviewReport, validationReport, gating, Blocked, main };
