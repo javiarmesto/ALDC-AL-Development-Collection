@@ -65,6 +65,11 @@ external:
     # auto / true: discover the selected mode; true additionally expects availability.
     # false: no probe, load, execution or refresh; full native A-G.
     enabled: "auto"
+    # aldc-claude 6.0.2: certified-review leaves this project never needs, comma-separated leaf ids
+    # (for example "al-finance-review,al-reporting-review" in an app with no posting and no reports).
+    # They are skipped with reason "configuration" and listed in the report. Choose them per project,
+    # not per change: BCQuality leaves decide applicability themselves for everything left on.
+    disabledLeaves: ""
     # Source of the knowledge base. Configurable: defaults to the canonical upstream
     # (microsoft/BCQuality). Override `url` to point at your own fork. The install
     # scripts read `url` / `ref` / `pinnedCommit` from here — this file is the single

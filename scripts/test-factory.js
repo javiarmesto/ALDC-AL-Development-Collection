@@ -311,3 +311,17 @@ test('claude host: one claude -p per role, agent, budget, plugin dirs, and the p
   assert.match(seen[2].args[1], /launch the subagent `aldc:al-implementer` in the foreground/);
   assert.match(seen[2].args[1], /--- brief ---\nbuild T-02\n--- end of brief ---/);
 });
+
+test('6.0.2: the certified review cost counts in the run total', async () => {
+  assert.deepStrictEqual(F.certifiedSpend('noise\nBCQuality certified review: certified | outcome completed | 19/19 leaves accepted | findings B0/M1/m1/i0 | validator PASS | 3.41 USD | C:/p/.claude/audits/bcquality-certified-1.verdict.json\n'),
+    { usd: 3.41, verdict: 'C:/p/.claude/audits/bcquality-certified-1.verdict.json' });
+  assert.deepStrictEqual(F.certifiedSpend('certified-review: crashed'), { usd: 0, verdict: null });
+  const { root } = project();
+  const line = 'BCQuality certified review: certified | outcome completed | 1/1 leaves accepted | findings B0/M0/m0/i0 | validator PASS | 2.50 USD | x.verdict.json';
+  const { run } = await factory(root, script(() => null), { certified: `node -e "console.log('${line}')"` });
+  assert.strictEqual(run.outcome, 'finished', run.reason);
+  const c = run.steps.find((s) => s.kind === 'certified' && 'cost' in s);
+  assert.strictEqual(c.cost, 2.5);
+  const roles = run.steps.filter((s) => s.kind === 'role').reduce((n, s) => n + (s.cost || 0), 0);
+  assert.strictEqual(+run.cost.toFixed(4), +(roles + 2.5).toFixed(4));
+});

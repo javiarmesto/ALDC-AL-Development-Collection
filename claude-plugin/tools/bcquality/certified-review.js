@@ -699,7 +699,7 @@ function taskContext(project) {
     try { const m = /^(\d+)\./.exec(JSON.parse(readText(path.join(project, p))).application || ''); majors.add(m ? Number(m[1]) : null); } catch { majors.add(null); }
   }
   const bcVersion = majors.size === 1 ? [...majors][0] || null : null;
-  return { appJsons: appJsons.sort(), bcVersion, countries: null, layers: envList('BCQUALITY_ENABLED_LAYERS'), disabled: envList('BCQUALITY_DISABLED_SKILLS') };
+  return { appJsons: appJsons.sort(), bcVersion, countries: null, layers: envList('BCQUALITY_ENABLED_LAYERS'), disabled: [...new Set([...envList('BCQUALITY_DISABLED_SKILLS'), ...runtime.bcqualityDisabledLeaves(project)])].sort() };
 }
 
 async function pool(items, limit, fn) {

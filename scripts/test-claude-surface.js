@@ -118,7 +118,7 @@ test('5.5.0: aldc declares aldc-verify and bcquality as dependencies and the ses
     assert.deepStrictEqual(market.allowCrossMarketplaceDependenciesOn, ['bcquality']);
     const aldc = market.plugins.find((p) => p.name === 'aldc');
     assert.deepStrictEqual(aldc.dependencies, manifest.dependencies, 'repeated in the entry so a blocked install fails loudly');
-    assert.deepStrictEqual(market.plugins.find((p) => p.name === 'aldc-verify').source, { source: 'github', repo: 'javiarmesto/aldc-verify-plugin', ref: 'v0.4.1' });
+    assert.deepStrictEqual(market.plugins.find((p) => p.name === 'aldc-verify').source, { source: 'github', repo: 'javiarmesto/aldc-verify-plugin', ref: 'v0.4.2' });
   }
   const cfg = fs.mkdtempSync(path.join(os.tmpdir(), 'aldc-cfg-'));
   fs.mkdirSync(path.join(cfg, 'plugins'));
@@ -130,6 +130,20 @@ test('5.5.0: aldc declares aldc-verify and bcquality as dependencies and the ses
   assert.match(warn(), /aldc-verify is enabled 2 times .*claude plugin uninstall aldc-verify@aldc-verify-dev/);
   fs.writeFileSync(path.join(cfg, 'settings.json'), JSON.stringify({ enabledPlugins: { 'aldc-verify@aldc-verify-dev': false } }));
   assert.doesNotMatch(warn(), /aldc-verify is/);
+  // 6.0.2: a project-scope copy counts only inside its own folder.
+  fs.writeFileSync(path.join(cfg, 'settings.json'), '{}');
+  const cwd = project(), other = project();
+  const scoped = (projectPath) => fs.writeFileSync(path.join(cfg, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins: {
+    'aldc@aldc-marketplace': [{ scope: 'user' }], 'bcquality@bcquality': [{ scope: 'user' }],
+    'aldc-verify@aldc-marketplace': [{ scope: 'user' }], 'aldc-verify@aldc-verify-dev': [{ scope: 'project', projectPath }] } }));
+  const warnIn = () => run('session-context.js', { cwd, session_id: sid() }, { CLAUDE_CONFIG_DIR: cfg }).systemMessage || '';
+  scoped(other);
+  assert.doesNotMatch(warnIn(), /aldc-verify is enabled/, 'a copy installed in another folder does not load here');
+  scoped(cwd);
+  assert.match(warnIn(), /aldc-verify is enabled 2 times/);
+  fs.mkdirSync(path.join(cwd, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(cwd, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'aldc-verify@aldc-verify-dev': false } }));
+  assert.doesNotMatch(warnIn(), /aldc-verify is enabled/, 'disabled in the project settings');
 });
 
 test('agent-brief: no duplica reglas que ya van completas y no toca otros agentes', () => {
@@ -532,11 +546,11 @@ test('5.4.0: aldc-extras holds the moved roles, depends on aldc and both plugins
   assert.ok(!fs.existsSync(path.join(EXTRAS, 'rules')), 'extras ships no copy of the core rules');
   const manifest = JSON.parse(fs.readFileSync(path.join(EXTRAS, '.claude-plugin', 'plugin.json'), 'utf8'));
   assert.strictEqual(manifest.name, 'aldc-extras');
-  assert.strictEqual(manifest.version, '6.0.1');
+  assert.strictEqual(manifest.version, '6.0.2');
   // 6.0.1: no version ranges. A range resolves only against <plugin>--v<version> git tags, which none of these repositories has.
   assert.deepStrictEqual(manifest.dependencies, [{ name: 'aldc' }]);
   const coreManifest = JSON.parse(fs.readFileSync(path.join(PLUGIN, '.claude-plugin', 'plugin.json'), 'utf8'));
-  assert.strictEqual(coreManifest.version, '6.0.1');
+  assert.strictEqual(coreManifest.version, '6.0.2');
   assert.ok(coreManifest.dependencies.every((d) => d.version === undefined), 'no version ranges in the core dependencies');
   // The root marketplace is repository-only; the npm package does not ship it.
   const rootMarket = path.resolve(PLUGIN, '..', '.claude-plugin', 'marketplace.json');
@@ -546,9 +560,9 @@ test('5.4.0: aldc-extras holds the moved roles, depends on aldc and both plugins
     assert.deepStrictEqual(market.plugins.map((p) => p.name).sort(), ['aldc', 'aldc-extras', 'aldc-verify']);
     assert.strictEqual(entry('aldc').source, './claude-plugin');
     assert.strictEqual(entry('aldc-extras').source, './claude-plugin-extras');
-    for (const n of ['aldc', 'aldc-extras']) assert.strictEqual(entry(n).version, '6.0.1', n + ' version');
+    for (const n of ['aldc', 'aldc-extras']) assert.strictEqual(entry(n).version, '6.0.2', n + ' version');
   }
-  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(PLUGIN, '.claude-plugin', 'marketplace.json'), 'utf8')).plugins[0].version, '6.0.1');
+  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(PLUGIN, '.claude-plugin', 'marketplace.json'), 'utf8')).plugins[0].version, '6.0.2');
 });
 
 test('5.4.0: core and extras name only files they ship; extras reach the core through <aldc-root>', () => {
@@ -730,4 +744,19 @@ test('5.5.0: the conductor builds tickets in parallel worktrees and integrates t
   assert.match(implementer, /Do not run git/);
   assert.match(fs.readFileSync(path.join(PLUGIN, 'agents', 'al-reviewer.md'), 'utf8'), /number: "final"/);
   assert.match(fs.readFileSync(path.join(PLUGIN, 'aldc.yaml'), 'utf8'), /^tickets:\r?\n {2}parallel: 3\r?$/m);
+});
+
+test('6.0.2: aldc.yaml can turn certified-review leaves off by configuration', () => {
+  const rt = require(path.join(PLUGIN, 'hooks', 'aldc-runtime.js'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aldc-leaves-'));
+  assert.deepStrictEqual(rt.bcqualityDisabledLeaves(dir), [], 'no aldc.yaml');
+  fs.writeFileSync(path.join(dir, 'aldc.yaml'), [
+    'external:', '  bcquality:', '    enabled: "auto"', '    plugin:', '      enabled: "false"',
+    '    disabledLeaves: "al-finance-review, al-reporting-review,Not A Leaf"', 'plans:', '  disabledLeaves: "x"', ''].join('\n'));
+  assert.deepStrictEqual(rt.bcqualityDisabledLeaves(dir), ['al-finance-review', 'al-reporting-review']);
+  assert.strictEqual(rt.bcqualityDisabled(dir), false, 'a nested enabled key is not external.bcquality.enabled');
+  fs.writeFileSync(path.join(dir, 'aldc.yaml'), 'external:\n  bcquality:\n    enabled: false\n');
+  assert.strictEqual(rt.bcqualityDisabled(dir), true);
+  const src = fs.readFileSync(path.join(PLUGIN, 'tools', 'bcquality', 'certified-review.js'), 'utf8');
+  assert.match(src, /runtime\.bcqualityDisabledLeaves\(project\)/, 'certified-review passes them as DisabledSkills');
 });

@@ -194,21 +194,39 @@ function briefFiles(cwd, brief) {
 
 /** Whether the project opts out of BCQuality: external.bcquality.enabled false in its aldc.yaml.
  *  Disabled means no probe and no load, so callers check it before any provider discovery. */
-function bcqualityDisabled(cwd) {
+/** Raw value of one direct key under external.bcquality in aldc.yaml, or null. */
+function bcqualitySetting(cwd, key) {
   const text = read(path.join(cwd || '.', 'aldc.yaml'));
-  if (!text) return false;
-  let inExternal = false, bcqIndent = -1;
+  if (!text) return null;
+  let inExternal = false, bcqIndent = -1, childIndent = -1;
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim() || /^\s*#/.test(line)) continue;
     const indent = line.match(/^\s*/)[0].length;
     if (indent === 0) { inExternal = /^external:\s*(#.*)?$/.test(line); bcqIndent = -1; continue; }
     if (!inExternal) continue;
     if (bcqIndent >= 0 && indent <= bcqIndent) bcqIndent = -1;
-    if (bcqIndent < 0) { if (/^\s+bcquality:\s*(#.*)?$/.test(line)) bcqIndent = indent; continue; }
-    const m = line.match(/^\s+enabled:\s*["']?([^"'#\s]+)/);
-    if (m) return m[1] === 'false';
+    if (bcqIndent < 0) { if (/^\s+bcquality:\s*(#.*)?$/.test(line)) { bcqIndent = indent; childIndent = -1; } continue; }
+    if (childIndent < 0) childIndent = indent;
+    if (indent !== childIndent) continue;
+    const m = line.match(new RegExp('^\\s+' + key + ':\\s*(?:"([^"]*)"|\'([^\']*)\'|([^#\\s]+))'));
+    if (m) return m[1] ?? m[2] ?? m[3];
   }
-  return false;
+  return null;
+}
+
+function bcqualityDisabled(cwd) {
+  return bcqualitySetting(cwd, 'enabled') === 'false';
+}
+
+/**
+ * BCQuality review leaves this project turns off by configuration (external.bcquality.disabledLeaves,
+ * comma-separated leaf ids). certified-review.js passes them to Resolve-SkillWorklist as DisabledSkills, so the
+ * report records each one in skipped-sub-skills with reason "configuration", the DO contract's own way for an
+ * orchestrator to leave a leaf out. A person chooses the list for the project; nothing derives it from a diff.
+ */
+function bcqualityDisabledLeaves(cwd) {
+  const v = bcqualitySetting(cwd, 'disabledLeaves');
+  return v ? v.split(',').map((x) => x.trim()).filter((x) => /^[a-z0-9]+(-[a-z0-9]+)*$/.test(x)) : [];
 }
 
 /** Up to max BCQuality articles whose keywords occur in the phase's AL files (or the whole project) and the brief.
@@ -236,14 +254,29 @@ function pluginInstalled(prefix) {
 }
 
 /**
- * Installed ids of a plugin (`<name>@<marketplace>`) that user settings do not disable. Installation does
- * not certify loading (phase 0, spike D), but two enabled copies of one plugin run every hook twice.
+ * Installed ids of a plugin (`<name>@<marketplace>`) that apply to `cwd` and are not disabled. Installation
+ * does not certify loading (phase 0, spike D), but two enabled copies of one plugin run every hook twice.
+ * A user-scope install applies everywhere; a project- or local-scope install only inside its projectPath
+ * (6.0.2: a copy installed in another folder no longer counts). User settings can disable any copy; the
+ * project's own settings can disable its project copy.
  */
-function enabledPluginIds(name) {
+function enabledPluginIds(name, cwd = process.cwd()) {
   const data = readJson(path.join(pluginsDir(), 'installed_plugins.json'));
   if (!data) return null;
-  const enabled = readJson(path.join(configDir(), 'settings.json'))?.enabledPlugins || {};
-  return Object.keys(data.plugins || data).filter((k) => k.startsWith(name + '@') && enabled[k] !== false);
+  const userEnabled = readJson(path.join(configDir(), 'settings.json'))?.enabledPlugins || {};
+  const norm = (p) => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
+  const here = norm(cwd);
+  const inside = (root) => { const r = norm(root); return here === r || here.startsWith(r.endsWith(path.sep) ? r : r + path.sep); };
+  const projectEnabled = (root, id) => ['settings.json', 'settings.local.json']
+    .map((f) => readJson(path.join(root, '.claude', f))?.enabledPlugins || {})
+    .every((e) => e[id] !== false);
+  return Object.entries(data.plugins || data).filter(([id, entries]) => {
+    if (!id.startsWith(name + '@') || userEnabled[id] === false) return false;
+    return [].concat(entries).some((e) => {
+      if (!e || !e.scope || e.scope === 'user') return true;
+      return !!e.projectPath && inside(e.projectPath) && projectEnabled(e.projectPath, id);
+    });
+  }).map(([id]) => id);
 }
 
-module.exports = { testRunner, readState, writeState, bcqualityDisabled, bcqualityRoot, bcqualityProvenance, bcqualitySkill, bcqualityArticles, bcqualitySelection, alSource, briefFiles, pluginInstalled, enabledPluginIds, configDir, PLUGIN_ROOT, autonomy, plansRoot, bcqualityInstalled, rulesBrief, sessionFile, readStdin, yamlValue, read };
+module.exports = { testRunner, readState, writeState, bcqualityDisabled, bcqualityDisabledLeaves, bcqualitySetting, bcqualityRoot, bcqualityProvenance, bcqualitySkill, bcqualityArticles, bcqualitySelection, alSource, briefFiles, pluginInstalled, enabledPluginIds, configDir, PLUGIN_ROOT, autonomy, plansRoot, bcqualityInstalled, rulesBrief, sessionFile, readStdin, yamlValue, read };
