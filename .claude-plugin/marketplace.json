@@ -29,7 +29,7 @@
       "name": "aldc-verify",
       "source": { "source": "github", "repo": "javiarmesto/aldc-verify-plugin", "ref": "v0.4.2" },
       "description": "Verifiable AL loop for Business Central: compiles AL and runs the analyzers when Claude or an ALDC implementer stops, and opens draft PRs behind a merge guard. Required by aldc.",
-      "version": "0.4.1"
+      "version": "0.4.2"
     }
   ]
 }
