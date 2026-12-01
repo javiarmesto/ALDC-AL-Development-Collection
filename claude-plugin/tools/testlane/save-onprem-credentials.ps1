@@ -49,7 +49,9 @@ foreach ($dll in $dlls) {
         $dictType = [Collections.Generic.Dictionary`2].MakeGenericType([string], $credType)
         $dict = $null
         if ($storage.Exists()) {
-            try { $dict = $storageType.GetMethod('Read', [Type[]]@()).MakeGenericMethod($dictType).Invoke($storage, @()) } catch { $dict = $null }
+            $genericRead = $storageType.GetMethods() | Where-Object { $_.Name -eq 'Read' -and $_.IsGenericMethodDefinition } | Select-Object -First 1
+            $dict = $genericRead.MakeGenericMethod($dictType).Invoke($storage, @())
+            if ($null -eq $dict) { throw "Cannot read the existing credential cache $file; nothing written." }
         }
         if (-not $dict) { $dict = [Activator]::CreateInstance($dictType) }
         $key = $factory.GetMethod('CreateCredentialsKey', [Reflection.BindingFlags]'NonPublic,Static').Invoke($null, @($server, $instance))
