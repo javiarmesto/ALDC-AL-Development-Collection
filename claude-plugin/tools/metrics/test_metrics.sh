@@ -17,7 +17,7 @@ if [ -z "$PY" ]; then
 fi
 
 status=0
-for mod in usage ident parse_subagent emit session_end appinsights heartbeat; do
+for mod in usage ident parse_subagent emit session_end appinsights heartbeat ledger rework; do
   echo "=== $mod ==="
   "$PY" "$mod.py" --self-test || status=1
   echo

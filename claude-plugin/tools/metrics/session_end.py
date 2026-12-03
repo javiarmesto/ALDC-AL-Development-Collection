@@ -130,6 +130,13 @@ def main() -> int:
         return 0
     if not isinstance(payload, dict):
         return 0
+    if payload.get("transcript_path"):
+        try:
+            import ledger
+
+            ledger.record_handoff(str(payload["transcript_path"]))
+        except Exception:
+            pass
     cwd = str(payload.get("cwd", ""))
     ph = usage.project_hash(cwd)
     if not ph:

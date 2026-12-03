@@ -50,7 +50,8 @@ default_scripts="15 bcquality/precondition_hook.sh $EVENT
 10 vscode/workspace_hook.sh $EVENT
 15 issue/link_hook.sh $EVENT
 10 automode/automode_hook.sh $EVENT
-10 metrics/heartbeat.sh"
+10 metrics/heartbeat.sh
+5 metrics/work_scan.sh"
 scripts="${ALDC_SESSIONSTART_SCRIPTS:-$default_scripts}"
 
 tmp="$(mktemp -d 2>/dev/null || { d="${TMPDIR:-/tmp}/aldc-ss-$$"; mkdir -p "$d" && echo "$d"; })"

@@ -136,6 +136,8 @@ EVENTS: dict[str, set[str]] = {
     "AldcAlive": {"agent", "tool"} | RUN_KEYS,
     "AldcFix": {"wave", "wp", "fixRound", "cause", "testsFailed", "failKind", "reviewCritical",
                 "reviewMajor", "reviewMinor", "area", "rootCause", "buildErrors", "diagCode"} | RUN_KEYS,
+    "AldcTask": {"kind", "objS", "objM", "objL", "objNew", "objExt", "tests", "source"},
+    "AldcRework": {"stage", "reason", "ageDays", "lines", "writer"} | RUN_KEYS,
 }
 LIVE_EVENTS = {"AldcRunStart", "AldcWave", "AldcWp", "AldcRun", "AldcLane", "AldcEstimate",
                "AldcGate", "AldcFix"}
@@ -144,10 +146,14 @@ LIVE_EVENTS = {"AldcRunStart", "AldcWave", "AldcWp", "AldcRun", "AldcLane", "Ald
 TICK_EVENTS = LIVE_EVENTS | {"AldcAlive"}
 STRING_KEYS = {"tier", "lane", "outcome", "result", "action", "hook", "decision", "envType",
                "stage", "verdict", "req", "runId", "agent", "tool", "model", "estSource",
-               "issueNo", "gate", "source", "cause", "failKind", "area", "rootCause", "diagCode"}
+               "issueNo", "gate", "source", "cause", "failKind", "area", "rootCause", "diagCode",
+               "kind", "reason", "writer"}
 # String keys whose value must also come from a closed set.
 ENUM_VALUES = {"estSource": {"stima-sviluppo", "manual", "none"},
-               "source": {"spec", "user", "freshdesk", "history", "branch", "brief"},
+               "source": {"spec", "user", "freshdesk", "history", "branch", "brief", "agent"},
+               "kind": {"feature", "fix", "refactor", "layout", "translation", "test", "docs", "other"},
+               "reason": {"bug", "misunderstood", "changed", "extend", "refactor", "polish", "unknown"},
+               "writer": {"main", "al-developer", "al-implement-subagent", "al-conductor", "other"},
                "gate": {"fixloop", "conflict", "stall", "blocked", "contradiction", "other", "autostop"},
                "cause": {"build", "tests", "review", "red", "lane", "other"},
                "failKind": {"assert", "error", "permission", "setup", "mixed", "none"},

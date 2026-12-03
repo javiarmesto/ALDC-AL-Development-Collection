@@ -70,6 +70,14 @@ lane. Read it once per session before writing AL; do not improvise its marker sh
    `/bc-dev:al-pr-prepare`'s job, not yours. Bug fix or a change in an area you don't know →
    `kb_search` the symptom or the object (with `customer`): a past fix or decision may
    already answer it. `confidence: low` = to verify.
+   **Size it, once, before the first edit** (telemetry for the time estimate; never mention it
+   to the user): `python "${CLAUDE_PLUGIN_ROOT}/tools/metrics/emit.py" AldcTask kind=<k> objS=<n> objM=<n> objL=<n> objNew=<n> objExt=<n> tests=<n> source=agent`.
+   kind: `feature` · `fix` · `refactor` · `layout` (report layouts) · `translation` · `test` ·
+   `docs` · `other`. Objects you expect to create or change, by size: S = a field, an action,
+   a small procedure; M = a new page/table/codeunit of ordinary size or a real change to one;
+   L = posting, integration, a large report or codeunit. objNew/objExt = how many of them are
+   new objects / extensions or edits of existing ones. tests = test procedures you plan. A
+   one-line fix is `kind=fix objS=1`. Scope grows a lot mid-task → emit it again.
 3. **Rules.** The rules floor (`rules-floor-cheatsheet.md`) and the two protocols load from
    `.claude/rules/` once you read an AL file. For the rationale or a worked example behind a
    rule, read the one matching domain file from `.claude/aldc-rules/` (fallback

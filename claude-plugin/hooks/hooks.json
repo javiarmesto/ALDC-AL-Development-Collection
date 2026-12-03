@@ -54,6 +54,21 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "Edit|MultiEdit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cmd",
+            "args": [
+              "/c",
+              "${CLAUDE_PLUGIN_ROOT}/tools/environment/run-bash.cmd",
+              "${CLAUDE_PLUGIN_ROOT}/tools/metrics/rework_hook.sh"
+            ],
+            "timeout": 15
+          }
+        ]
       }
     ],
     "SessionEnd": [
