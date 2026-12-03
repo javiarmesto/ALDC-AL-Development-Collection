@@ -325,3 +325,51 @@ test('6.0.2: the certified review cost counts in the run total', async () => {
   const roles = run.steps.filter((s) => s.kind === 'role').reduce((n, s) => n + (s.cost || 0), 0);
   assert.strictEqual(+run.cost.toFixed(4), +(roles + 2.5).toFixed(4));
 });
+
+test('6.0.3: a worktree or a folder outside git stops the run before any role spends money', async () => {
+  const { root } = project();
+  const wt = path.join(root, '.claude', 'worktrees', 'side');
+  git(root, 'worktree', 'add', '-q', wt, '-b', 'side');
+  fs.mkdirSync(path.join(wt, '.github', 'plans', 'demo'), { recursive: true });
+  fs.writeFileSync(path.join(wt, '.github', 'plans', 'demo', 'demo.spec.md'), '# Spec\n');
+  const inWorktree = await factory(wt, script());
+  assert.strictEqual(inWorktree.run.outcome, 'blocked');
+  assert.match(inWorktree.run.reason, /main checkout, not from a worktree/);
+  assert.strictEqual(inWorktree.calls.length, 0, 'no researcher or cutter before the check');
+  const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'aldc-nogit-'));
+  fs.mkdirSync(path.join(bare, '.github', 'plans', 'demo'), { recursive: true });
+  fs.writeFileSync(path.join(bare, '.github', 'plans', 'demo', 'demo.spec.md'), '# Spec\n');
+  const outside = await factory(bare, script());
+  assert.strictEqual(outside.run.outcome, 'blocked');
+  assert.match(outside.run.reason, /not a git repository/);
+  assert.strictEqual(outside.calls.length, 0);
+});
+
+test('6.0.3: a wave that stays red is kept as a wip commit marked red, with the first error line of verify', async () => {
+  const { root } = project();
+  const check = path.join(root, 'check.js');
+  fs.writeFileSync(check, `console.log('compiling'); console.error('App/src/T-01.Codeunit.al(3,5): error AL0118: The name "Foo" does not exist'); process.exit(1)`);
+  const crew = { ...JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'tools', 'factory', 'crew.json'), 'utf8')), caps: { budgetUsd: 15, hours: 2, retries: 0 } };
+  const { run, calls } = await factory(root, script(), { verify: `node "${check}"`, crew });
+  assert.strictEqual(run.outcome, 'blocked');
+  assert.match(run.reason, /does not build/);
+  assert.match(git(root, 'log', '-1', '--format=%s'), /^wip\(demo\): integrate T-01, T-02, T-03, build red \(blocked\)$/);
+  const commit = run.steps.find((s) => s.kind === 'commit');
+  assert.strictEqual(commit.red, true);
+  const v = run.steps.find((s) => s.kind === 'verify');
+  assert.strictEqual(v.result, 'fail');
+  assert.match(v.error, /error AL0118/);
+  // Permission entries are exact AL with the criteria's letters, and the integrator checks them.
+  assert.ok(calls.filter((c) => c.role === 'implementer').every((c) => /exact AL to add/.test(c.prompt)));
+  assert.ok(calls.some((c) => c.role === 'integrator' && /check its letters against tickets\/criteria\.md/.test(c.prompt)));
+});
+
+test('6.0.3: Git Bash paths in commands are rewritten for cmd.exe on Windows only', () => {
+  assert.strictEqual(F.nativePaths('node "/c/Users/me/al-verify.js" --l1', 'win32'), 'node "C:/Users/me/al-verify.js" --l1');
+  assert.strictEqual(F.nativePaths('node /d/x.js --out=/e/o', 'win32'), 'node D:/x.js --out=E:/o');
+  assert.strictEqual(F.nativePaths('node "/c/Users/me/al-verify.js"', 'linux'), 'node "/c/Users/me/al-verify.js"');
+  assert.strictEqual(F.nativePaths('node C:/a.js --l1', 'win32'), 'node C:/a.js --l1');
+  assert.strictEqual(F.nativePaths(undefined, 'win32'), undefined);
+  assert.strictEqual(F.firstError("node:internal\n  throw err;\nError: Cannot find module 'C:\\c\\Users'\n"), "Error: Cannot find module 'C:\\c\\Users'");
+  assert.strictEqual(F.firstError('\n  only line \n'), 'only line');
+});

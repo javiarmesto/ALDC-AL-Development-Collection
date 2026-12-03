@@ -53,6 +53,19 @@ function gating(report) {
   return (r.findings || []).filter((f) => ['blocker', 'major'].includes(String(f.severity || '').toLowerCase()));
 }
 
+/** First line of a failed command's output worth reading: an error line, else the first non-empty one. */
+function firstError(output) {
+  const lines = String(output || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  return (lines.find((l) => /\berror\b|cannot|not found|failed|exception/i.test(l)) || lines[0] || '').slice(0, 300);
+}
+
+/** On Windows the commands run in cmd.exe: a Git Bash path (/c/Users/...) there resolves to C:\c\Users\...
+ * Rewrite /x/... at the start of a token to X:/...; elsewhere the command is returned unchanged. */
+function nativePaths(command, platform = process.platform) {
+  if (!command || platform !== 'win32') return command;
+  return command.replace(/(^|[\s"'=])\/([a-zA-Z])\//g, (_, pre, drive) => `${pre}${drive.toUpperCase()}:/`);
+}
+
 // ── Prompts (host-neutral: the agent's own contract does the rest) ────────────────────
 const P = {
   researcher: (req, dir) => `Research for requirement ${req}. Read the approved spec ${path.join(dir, `${req}.spec.md`)}${fs.existsSync(path.join(dir, `${req}.architecture.md`)) ? ' and its architecture' : ''}. Return structured findings (AL objects, dependencies, event architecture with its Standard Flow, test project structure), not a plan.`,
@@ -60,11 +73,13 @@ const P = {
   implementer: (req, dir, ticket) => [
     `You build one ticket of requirement ${req}, in pre-approved mode. You run in a git worktree, in parallel with other tickets.`,
     `Use only the ticket's object_ids, do not edit its shared_files (list the entries you need under "### Shared File Entries"), and do not run git.`,
+    `Each shared-file entry is the exact AL to add, not prose: for a permission set, the permission lines with the letters the ticket's criteria and decisions.md require (lowercase rimd is indirect, for tables reached only through a codeunit with Permissions). If you are unsure which letters apply, write the narrower ones and say why under "### Notes".`,
     `Plan files (read only): ${dir}. Research: ${path.join(dir, 'research.md')}.`,
     '', '--- ticket ---', read(ticket.file) || '',
   ].join('\n'),
   integrator: (req, entries, extra) => [
     `Integration step of requirement ${req} on its branch, in pre-approved mode. Apply exactly these shared-file entries (create a file that does not exist yet); change nothing else.`,
+    `Before writing a permission set entry, check its letters against tickets/criteria.md and decisions.md: never grant more than they allow (uppercase RIMD is direct access; lowercase rimd is indirect). Where an entry is prose, hedged or grants more, write what the criteria require and list the difference under "### Notes".`,
     ...entries.map((e) => `- ${e.file}: ${e.line}`),
     extra ? `\n${extra}` : '',
   ].join('\n'),
@@ -107,7 +122,9 @@ async function runFactory(opts) {
   const crew = opts.crew || JSON.parse(read(path.join(__dirname, 'crew.json')));
   const host = opts.host;
   const caps = { ...crew.caps, ...(opts.caps || {}) };
-  const commands = { verify: opts.verify ?? crew.verify, test: opts.test ?? crew.test, certified: opts.certified ?? crew.certified };
+  const given = { verify: opts.verify ?? crew.verify, test: opts.test ?? crew.test, certified: opts.certified ?? crew.certified };
+  // 6.0.3: a Git Bash path in a command fails in cmd.exe on every try (pilot: 3 integrators fixed sound code).
+  const commands = Object.fromEntries(Object.entries(given).map(([k, v]) => [k, nativePaths(v)]));
   if (opts.parallel) process.env.ALDC_PARALLEL = String(opts.parallel);
   const dir = path.join(plansRoot(project), req);
   const logFile = path.join(dir, 'factory-run.json');
@@ -140,7 +157,7 @@ async function runFactory(opts) {
     if (!command) { note(kind, { result: 'not-run', reason: `no ${kind} command` }); return { ok: true, notRun: true, output: '' }; }
     const r = spawnSync(command, { cwd: project, shell: true, encoding: 'utf8', timeout: 20 * 60e3, maxBuffer: 64 << 20 });
     const output = ((r.stdout || '') + (r.stderr || '')).slice(-6000);
-    note(kind, { command, exit: r.status, result: r.status === 0 ? 'pass' : 'fail' });
+    note(kind, { command, exit: r.status, result: r.status === 0 ? 'pass' : 'fail', ...(r.status === 0 ? {} : { error: firstError(output) || (r.error ? r.error.message : '') }) });
     return { ok: r.status === 0, output, stdout: r.stdout || '' };
   }
   /** verify (and test) until green, sending failures to one integrator; false after the last try. */
@@ -167,8 +184,11 @@ async function runFactory(opts) {
     const entries = merged.flatMap((m) => m.entries);
     if (entries.length) await step('integrator', { prompt: P.integrator(req, entries) });
     const green = await greenOrFix(`wave ${wave}`);
-    const c = I.commitIntegration(project, req, `chore(${req}): integrate ${merged.map((m) => m.t.data.id).join(', ')}`);
-    note('commit', { status: c.status, commit: c.commit });
+    // 6.0.3: a red integration is not committed as if it were done. It is kept as a wip commit, so a
+    // resumed run starts from a clean tree, and factory-run.json marks it red.
+    const ids = merged.map((m) => m.t.data.id).join(', ');
+    const c = I.commitIntegration(project, req, green ? `chore(${req}): integrate ${ids}` : `wip(${req}): integrate ${ids}, build red (blocked)`);
+    note('commit', { status: c.status, commit: c.commit, ...(green ? {} : { red: true }) });
     for (const { t, r, entries: e } of merged) {
       result(t, [`# ${t.data.id} result: ${t.data.title}`, '',
         `**Status:** ${green ? 'done' : 'blocked'} · **Date:** ${new Date().toISOString()} · **Wave:** ${wave || 'resumed'} · **Integration:** merged ${r.merge} into aldc/${req}`, '',
@@ -201,7 +221,10 @@ async function runFactory(opts) {
   }
 
   try {
-    // 0. An approved spec is the factory's input; everything before it stays human.
+    // 0. The factory works on the main checkout: checked before any role spends money (6.0.3).
+    const where = I.checkout(project);
+    if (!where.ok) throw new Blocked(where.reason);
+    // An approved spec is the factory's input; everything before it stays human.
     if (!fs.existsSync(path.join(dir, `${req}.spec.md`))) throw new Blocked(`no approved spec: ${path.relative(project, path.join(dir, `${req}.spec.md`))}`);
     // 1. Research, persisted once.
     if (!fs.existsSync(path.join(dir, 'research.md'))) {
@@ -378,4 +401,4 @@ async function main(argv) {
 }
 
 if (require.main === module) main(process.argv).then((code) => { process.exitCode = code; });
-module.exports = { certifiedSpend, runFactory, sharedEntries, reviewReport, validationReport, gating, Blocked, main };
+module.exports = { firstError, nativePaths, certifiedSpend, runFactory, sharedEntries, reviewReport, validationReport, gating, Blocked, main };
