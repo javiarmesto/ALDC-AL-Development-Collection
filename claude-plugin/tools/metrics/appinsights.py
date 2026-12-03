@@ -161,6 +161,8 @@ def _props(rec: dict) -> dict[str, str]:
         out["knowledge"] = "|".join(rec["knowledge"])
     if rec.get("deviations_declared"):
         out["deviationsDeclared"] = "|".join(rec["deviations_declared"])
+    if rec.get("finding_rules"):
+        out["findingRules"] = "|".join(f"{f['sev']}~{f['wp']}~{f['rule']}" for f in rec["finding_rules"])
     if rec.get("projectHash"):
         out["projectHash"] = str(rec["projectHash"])
     for k in ("req", "runId"):  # the conductor run the phase belongs to (schema 3)

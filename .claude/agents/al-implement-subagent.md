@@ -84,7 +84,15 @@ are authoritative. Domain depth: `.claude/aldc-rules/al-*.md` (fallback
 5. **REFACTOR.** Naming, small procedures, `SetLoadFields` where the rules floor says so, XML
    doc comments — and no other comment anywhere (rules floor, guard-enforced): what a comment
    would say goes into a name, an extracted procedure or `<remarks>`. Recompile (step 4) after refactoring.
-6. **Return** the summary below. Do not re-read files already in context.
+6. **Worklist check — before you return.** An article of your worklist that is neither applied
+   nor declared is a MAJOR in review, always, and costs the whole WP a fix round. So walk the
+   worklist once more, one article at a time, against the code you wrote (Grep the pattern it
+   governs; open the article only if you do not remember its rule). Not applied → apply it
+   now, or add it to **Knowledge Deviations** with the concrete reason. Then run
+   `bash "${CLAUDE_PLUGIN_ROOT}/tools/al-lint/al-lint.sh" --root <worktree> --changed-lines --base HEAD --format json`
+   and fix each hit on your lines, or declare it (`lint:<slug>` — reason). Exit 1/2 → write
+   `al-lint did not run` and go on. Recompile (step 4) if you changed code.
+7. **Return** the summary below. Do not re-read files already in context.
 
 A WP that genuinely cannot have tests (permission set, translations) says why under Tests.
 
@@ -104,6 +112,8 @@ diagnostics on those files, return the same summary with `WP-shared`.
 ### Knowledge Deviations
 - `microsoft/knowledge/<domain>/<file>.md` — {why not applied}
 (or: - none)
+
+`🔎 worklist check: {prescribed} articles · {applied} applied · {declared} declared · lint {n} fixed, {d} declared | lint did not run`
 
 ### Objects
 - {Type} {ID} "{Name}" — created|modified — {purpose}
@@ -127,6 +137,10 @@ diagnostics on those files, return the same summary with `WP-shared`.
 - Deviations from spec: {… | none}
 - Blockers: {… incl. TOOL_BLOCKED | none}
 - Unplanned findings: {one line each, what/where | none} — the conductor triages them
+- Fix root cause: {impl-bug | test-bug | spec-gap | missing-symbol | env | flaky | style | other}
+  (fix rounds only — what was really wrong: the production code, the test itself, a spec that
+  was ambiguous or silent, a symbol/event that did not exist as assumed, the environment, a
+  flaky test, a style/analyzer finding, other)
 ```
 
 Replace `{wave}` with the wave number the conductor gave you (the `Phase N` token is how the

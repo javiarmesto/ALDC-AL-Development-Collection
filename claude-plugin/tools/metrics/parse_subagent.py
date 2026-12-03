@@ -65,6 +65,73 @@ RE_KNOWLEDGE = re.compile(
 
 MAX_KNOWLEDGE = 40  # a record is a measurement, not an archive
 
+RE_FINDING = re.compile(r"\*\*\[(CRITICAL|MAJOR|MINOR)\]\*\*([^\n]*)")
+RE_WP = re.compile(r"\bWP-([A-Za-z0-9]{1,12})\b")
+RE_NATIVE = re.compile(r"\bnative:([a-z-]{3,30})(?::([a-z0-9][a-z0-9-]{2,79}))?")
+RE_AGENT_TAG = re.compile(r"\bagent:[a-z0-9-]")
+RE_DIAG = re.compile(r"\b((?:AL|AA|AS|AW|AC|LC|PC|DC|FC|UI|PTE)\d{4})\b")
+NATIVE_AREAS = {"conformance", "extension-model", "object-economy", "naming", "performance",
+                "errors", "events", "tests", "hygiene", "docs", "comments", "diagnostics",
+                "behavior", "permissions", "plan"}
+MAX_FINDINGS = 40
+
+
+def finding_rule(text: str) -> str:
+    """The rule one finding line cites, reduced to a public, closed-shape id: a BCQuality
+    article path, native:<area> (native:conformance:<article-slug>), a compiler/analyzer code,
+    agent, or untagged. Nothing else of the line survives."""
+    k = RE_KNOWLEDGE.search(text)
+    if k:
+        return k.group(1)
+    n = RE_NATIVE.search(text)
+    if n and n.group(1) in NATIVE_AREAS:
+        if n.group(1) == "conformance" and n.group(2):
+            return f"native:conformance:{n.group(2)}"
+        return f"native:{n.group(1)}"
+    if RE_AGENT_TAG.search(text):
+        return "agent"
+    d = RE_DIAG.search(text)
+    if d:
+        return d.group(1)
+    return "untagged"
+
+
+def findings_by_rule(msg: str) -> list[dict]:
+    """One entry per severity-tagged finding line: severity, WP label and rule id."""
+    out = []
+    for sev, text in RE_FINDING.findall(msg):
+        wp = RE_WP.search(text)
+        out.append({"sev": sev, "wp": f"WP-{wp.group(1)}" if wp else "", "rule": finding_rule(text)})
+    return out[:MAX_FINDINGS]
+
+
+def handback_message(path: str) -> str:
+    """The report a background subagent delivered through SubagentHandback (the last one), or
+    "" when the transcript has none. Background subagents end on that tool call, so their
+    last_assistant_message is empty or a one-liner and the report lives only here."""
+    if not path:
+        return ""
+    found = ""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if '"SubagentHandback"' not in line:
+                    continue
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                content = ((d.get("message") or {}).get("content")) or []
+                for c in content if isinstance(content, list) else []:
+                    if isinstance(c, dict) and c.get("type") == "tool_use" \
+                            and c.get("name") == "SubagentHandback":
+                        m = (c.get("input") or {}).get("message")
+                        if isinstance(m, str) and m.strip():
+                            found = m
+    except OSError:
+        return ""
+    return found
+
 
 def utcnow() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -155,6 +222,8 @@ def build_record(payload: dict) -> dict | None:
     tp = transcript_path(payload)
     if tp:
         u = usage_mod.summarize(tp)
+        if agent:
+            msg = handback_message(tp) or msg
     if not msg and not u:
         return None
 
@@ -226,6 +295,8 @@ def build_record(payload: dict) -> dict | None:
             "major": sev.count("MAJOR"),
             "minor": sev.count("MINOR"),
         }
+        if agent == "al-review-subagent":
+            rec["finding_rules"] = findings_by_rule(msg)
 
     m = RE_VERDICT.search(msg)
     if m and m.group(1) in VERDICTS:
@@ -453,6 +524,43 @@ def self_test() -> int:
         ("no run key once the run is closed", r6 and "runId" not in r6),
         ("NO path-shaped req leaked from the snapshot", r7 and "Customer" not in json.dumps(r7)),
         ("no live run -> no run key", "runId" not in r2),
+    ]
+
+    tagged = (
+        "## Code Review: Phase 2\n\n**Status:** NEEDS_REVISION\n\n"
+        "- **[MAJOR]** WP-2 native:conformance:avoid-get-inside-loop (microsoft/knowledge/performance/"
+        "avoid-get-inside-loop.md) SecretCust.Codeunit.al:9 — x → y\n"
+        "- **[CRITICAL]** WP-E native:permissions Billing.Codeunit.al:3 — reads AcmeTable\n"
+        "- **[MAJOR]** WP-integration native:behavior-of-acme-flow Orders.al:1 — z\n"
+        "- **[MAJOR]** WP-3 native:conformance:test-one-when-per-test Tests.al:5 — w\n"
+        "- **[MAJOR]** WP-1 warning AA0137 on a changed line SecretCust.al:2\n"
+        "- **[MINOR]** agent:token-cap-acme LLM.al:785 — cap\n"
+        "- **[MAJOR]** WP-4 Wizard.Page.al:207 — Finish disabled for AcmeCorp\n"
+    )
+    hb_dir = os.path.join(tdir, "hb", "subagents")
+    os.makedirs(hb_dir)
+    with open(os.path.join(hb_dir, "agent-rev.jsonl"), "w", encoding="utf-8") as fh:
+        fh.write(json.dumps({"type": "assistant", "timestamp": "2026-01-01T00:00:00Z",
+                             "message": {"content": [{"type": "tool_use", "id": "t1",
+                                                      "name": "SubagentHandback",
+                                                      "input": {"message": tagged}}]}}) + "\n")
+    r8 = build_record({"agent_type": "plugin_bc-dev:al-review-subagent", "agent_id": "rev",
+                       "transcript_path": os.path.join(tdir, "hb.jsonl"), "cwd": "/p/Proj",
+                       "last_assistant_message": "Report delivered."})
+    rules = [(f["sev"], f["wp"], f["rule"]) for f in (r8 or {}).get("finding_rules", [])]
+    dumped = json.dumps(r8 or {})
+    checks += [
+        ("handback report parsed", r8 is not None and r8.get("verdict") == "NEEDS_REVISION"),
+        ("article path wins over native tag",
+         ("MAJOR", "WP-2", "microsoft/knowledge/performance/avoid-get-inside-loop.md") in rules),
+        ("native area kept", ("CRITICAL", "WP-E", "native:permissions") in rules),
+        ("unknown native area is untagged", ("MAJOR", "WP-integration", "untagged") in rules),
+        ("conformance slug kept", ("MAJOR", "WP-3", "native:conformance:test-one-when-per-test") in rules),
+        ("diagnostic code", ("MAJOR", "WP-1", "AA0137") in rules),
+        ("agent finding has no slug", ("MINOR", "", "agent") in rules),
+        ("untagged finding", ("MAJOR", "WP-4", "untagged") in rules),
+        ("NO finding text leaked", "Acme" not in dumped and "SecretCust" not in dumped
+         and "Finish disabled" not in dumped),
     ]
 
     checks.append(("untracked agent ignored",

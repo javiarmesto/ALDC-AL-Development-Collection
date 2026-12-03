@@ -125,7 +125,7 @@ articles, and a per-project health table. **Estimation**: the three queries abov
 
 ## What is stored
 
-Counts, an enum verdict, and BCQuality knowledge paths — public Microsoft content. **Never a
+Counts, an enum verdict, BCQuality knowledge paths — public Microsoft content — and, per review finding, its severity, WP label and rule id in that same closed shape. **Never a
 message body, never customer AL, never a path inside a customer repo, never a full cwd.**
 `project` is the app.json `name` (else the repository's folder name, else the folder name —
 its parent's for a generic folder like `app`) and `session` is eight characters. That is
@@ -164,6 +164,9 @@ a `schema` dimension; filter on `toint(customDimensions.schema) >= 3`.
 | `AldcIssue` (new) | links the session to a DSC Business Central Issue: `issueNo` (the Issue's entryNo, digits only) and `source` (`spec` · `user` · `freshdesk` · `history` · `branch`). From then on **every** event of the session carries `issueNo` as a dimension (`AldcRun`, `AldcEstimate`, `AldcPhase`, `AldcSession`, `AldcLane`, …), so tokens, minutes and outcome join to the Issue's estimated and actual hours in BC. Only the number is sent — never a description, customer or hours. |
 | `AldcRunStart`, `AldcEstimate` (10.1) | `issueState` = `linked` (a number) · `none` (the user said there is no Issue, recorded with `AldcIssue issueNo=none`) · `unanswered` (nobody asked). `AldcIssue` takes `issueNo=none` (sent as `answer=none`, never as an issueNo) and `source=brief` (the run guard linking a number written in the conductor brief). |
 | `AldcGate` (new) | emitted by the conductor right before a mid-run stop-and-ask: `gate` (`fixloop` · `conflict` · `stall` · `blocked` · `contradiction` · `other`) |
+| `AldcFix` (10.11) | one per WP fix round, after its worktree commit: `cause` (`build` · `tests` · `review` · `red` · `lane` · `other`), `rootCause` from the implementer's `Fix root cause` line (`impl-bug` · `test-bug` · `spec-gap` · `missing-symbol` · `env` · `flaky` · `style` · `other`), `failKind` (`assert` · `error` · `permission` · `setup` · `mixed` · `none`), `area` (review table area), `diagCode` (`AL0118`-shaped only), counts `testsFailed`, `reviewCritical/Major/Minor`, `buildErrors`; measured: `fixAddedTest` / `fixAddedProd` / `fixRemoved` / `fixFiles` (the fix commit's AL lines, test app vs production app) and `fixWpS` (the re-run WP's duration). Queries X6, X6b; X7 infers a rough split for older runs. |
+| `AldcPhase.findingRules` (10.11) | review records only: one `severity~WP~rule` entry per finding line, `|`-joined. `rule` is reduced to a closed shape: a BCQuality article path, a compiler/analyzer code (`AL0432`), `native:<area>` from the reviewer's closed list (`native:conformance:<article-slug>` for an undeclared deviation), `agent`, or `untagged`. The finding text never leaves the machine. Since 10.11 the parser also reads the report a background subagent hands back with `SubagentHandback` (before, every review after 9.2 reached App Insights without verdict or findings). Queries X8 (which rule sent work back, with its fix rounds) and X8b (the worklist-check lever, per week). |
+| `AldcRunStart`, `AldcEstimate` (10.11) | `modelP50Min` / `modelP80Min` / `modelW` / `modelT`: the stima-sviluppo model (`tools/metrics/eta_model.json`) applied to the plan; the live snapshot keeps it (`model`, plus `activeTotalS` across attempts) for `tools/metrics/eta.py` and the GITCloner panel's time left. |
 
 Before schema 3, `wallMinutes` was the conductor's own guess (round numbers that disagreed with
 the measured span by up to 2×) — treat it as deprecated for anything older. Resumes are

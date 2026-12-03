@@ -152,6 +152,20 @@ chain several in one Bash call (`$EMIT … ; $EMIT …`):
 - wave start: `$EMIT AldcWave stage=start wave=<k> waves=<N> wps=<n>`
 - each WP launched (also a fix-loop re-run, with `fixRound=<r>`): `$EMIT AldcWp stage=start wave=<k> wp=<n>`
 - each WP returned: `$EMIT AldcWp stage=end wave=<k> wp=<n> result=<done|blocked|failed>`
+- each fix-round WP returned, right after its worktree commit (§2.3), before the merge:
+  `$EMIT AldcFix wave=<k> wp=<n> fixRound=<r> cause=<c> testsFailed=<n> failKind=<f>
+  reviewCritical=<n> reviewMajor=<n> reviewMinor=<n> area=<a> rootCause=<rc> buildErrors=<n>
+  [diagCode=<first diagnostic code, e.g. AL0118>] --wt <worktree>` — what sent the WP back, not
+  how it went: `cause` = `build` (merged build errors) · `tests` (lane failures) · `review`
+  (NEEDS_REVISION issues) · `red` (a RED proof run) · `lane` (environment/publish) · `other`;
+  when tests and review both sent it, `cause=tests` and the review counts filled in.
+  `failKind` = what the failing tests mostly hit: `assert` (an Assert failed) · `error` (a
+  runtime error) · `permission` · `setup` (missing setup/data) · `mixed` · `none`. `area` = the
+  review table area of the main finding (`extension-model` · `object-economy` · `naming` ·
+  `performance` · `errors` · `events` · `tests` · `hygiene` · `docs` · `comments` · `spec` ·
+  `other` · `none`). `rootCause` = the implementer's `Fix root cause` line, verbatim. The
+  script measures from `--wt` whether the fix changed the test app, the production app or
+  both — never pass counts of lines.
 - wave closed (§2.8): `$EMIT AldcWave stage=end wave=<k> waves=<N> verdict=<verdict>
   lane=<ran|skipped> passed=<n> failed=<n> fixLoops=<n>`
 
@@ -216,8 +230,9 @@ chain several in one Bash call (`$EMIT … ; $EMIT …`):
    a failed or partial docs pass is a warning, never a stop. A fix round that changes captions
    or messages re-runs the final pass once, on the fix's diff.
 7. **Fix loop.** Failing tests (map codeunit → WP) or NEEDS_REVISION issues → re-run **only**
-   those WPs: new worktree from `{branch}` HEAD, the findings as instructions, then §2.3–2.6
-   again for them. Max 2 fix rounds per WP, then stop and ask. A changed-behavior WP whose RED
+   those WPs: new worktree from `{branch}` HEAD, the findings as instructions plus "fix round
+   <r>: end the summary with the `Fix root cause` line", then §2.3–2.6 again for them; emit
+   `AldcFix` for each when it returns. Max 2 fix rounds per WP, then stop and ask. A changed-behavior WP whose RED
    must be proven runs the lane on its new test before its fix is merged.
 8. **Close the wave.** Remove its worktrees (`git worktree remove --force`, delete the WP
    branches) and append to the plan's wave log: WPs, verdict, lane result (passed/failed or

@@ -113,7 +113,7 @@ In `light` depth, write only the areas with something to flag; in `full`, one li
 - **[MINOR]** {self-contained finding} — {file:line}
 
 **Issues:** (none → "None")
-- **[CRITICAL|MAJOR|MINOR]** WP-{n} {file:line} — {problem} → {fix}
+- **[CRITICAL|MAJOR|MINOR]** WP-{n} `{rule}` {file:line} — {problem} → {fix}
 
 **Diagnostics:** re-ran on {k} files — errors {0} · new warnings {0} · ALCops codes seen {yes|no} · digest mismatches {none | …}
 **Lint:** {N} findings / {R} rules · knowledge {tag} · dropped {d} disputed   (or: al-lint did not run)
@@ -122,6 +122,19 @@ In `light` depth, write only the areas with something to flag; in `full`, one li
 
 **Next:** {commit | revise WP-x, WP-y | escalate: …}
 ```
+
+**`{rule}` is mandatory on every Issues line — it is how the metrics learn which rule sends
+work back.** Exactly one, the first that fits:
+1. the BCQuality article the code breaks: `microsoft/knowledge/<domain>/<file>.md` (also for an
+   undeclared deviation: write the article path, and say "undeclared" in the text);
+2. a compiler or analyzer code, for a diagnostic finding: `AL0432`, `AA0137`, `LC0012`;
+3. `native:<area>`, area from this closed list: `extension-model`, `object-economy`, `naming`,
+   `performance`, `errors`, `events`, `tests` (a missing or weak test), `hygiene`, `docs`,
+   `comments`, `diagnostics` (digest mismatch, analyzers off), `permissions`, `behavior` (the
+   code does not do what the spec or an acceptance criterion says), `plan` (the plan itself
+   is wrong: globs, WP split).
+Never invent another area and never put customer names in the tag. Agent findings keep their
+`agent:<slug>`.
 
 `full` depth only, after Next: a `**Checks:**` block (one line per area of the table) and
 `**Skills:**` `{domain ✓ | ↗bcq | ∅}` telemetry — never part of the verdict.

@@ -1,6 +1,6 @@
 ---
 name: skill-gitcloner
-description: Drive GITCloner (DSC's repo/workspace tool, GITCloner.exe on PATH) from an agent with its --json CLI. It downloads the AL symbols of every app in a workspace from one source in a single command (Microsoft feed per country, or a sandbox), reports which symbols are missing for each app, publishes a whole workspace in dependency order, finds any DSC-Group-Srl repo and where it is cloned locally, and clones one. Use when symbols are missing or stale across several projects, after switching localization (IT/CH/W1), when a fresh clone or worktree has no .alpackages, when al_downloadsymbols is stuck on the wrong project, when you need the source of a dependency app (another DSC repo), or when the user asks to publish a whole workspace to a sandbox.
+description: Drive GITCloner (DSC's repo/workspace tool, GITCloner.exe on PATH) from an agent with its --json CLI. It downloads the AL symbols of every app in a workspace from one source in a single command (Microsoft feed per country, or a sandbox), reports which symbols are missing for each app, publishes a whole workspace in dependency order, publishes the released .app files of a GitHub release to an OnPrem customer server (UserPassword), finds any DSC-Group-Srl repo and where it is cloned locally, and clones one. Use when symbols are missing or stale across several projects, after switching localization (IT/CH/W1), when a fresh clone or worktree has no .alpackages, when al_downloadsymbols is stuck on the wrong project, when you need the source of a dependency app (another DSC repo), when the user asks to publish a whole workspace to a sandbox, or to install a release (the released build, not a local compile) on an OnPrem customer's server.
 ---
 
 # GITCloner for agents
@@ -111,6 +111,61 @@ destroy data.
   state, the exact commands and their output) before diagnosing. An authentication error means the
   same thing as in §2: ask the user to log in.
 
+## 3b. Publish a release to an OnPrem customer server (HITL)
+
+For OnPrem customers (their own BC server, `"environmentType": "OnPrem"` with
+`"authentication": "UserPassword"` in the repo's `launch.json`). It installs the `.app` files
+attached to a **GitHub release** — exactly the build AL-Go released, not a local compile. For
+SaaS sandboxes use §3. Needs GITCloner **2.23.1** or later.
+
+```bash
+GITCloner al-release-publish <repo> --json                              # preview: release, apps, servers
+GITCloner al-release-publish <repo> --config "<launch.json name>" --json # preview on one server
+GITCloner al-release-publish <repo> --tag <tag> --config "<name>" --json # a release other than the latest
+```
+
+`<repo>` is the repo name (find it with §4, e.g. `repos "props.customer:\"MERLETTI S.R.L\"" --json`).
+It works whether or not the repo is cloned: without a clone it reads `app/.vscode/launch.json`
+from GitHub. It downloads the release assets (the AL-Go `*-Apps-*.zip`, or bare `.app`; TestApps,
+Dependencies, BCPT zips are ignored), orders the apps by the dependencies in their manifests and
+lists the servers.
+
+**Without `--force` it is always a preview**: nothing is published. Read the result:
+
+| Field | Meaning |
+|---|---|
+| `release` | `tag`, `name`, `publishedAt` of the release it would install |
+| `apps[]` | `name`, `version`, `file` in publish order (`status` stays `pending` in a preview) |
+| `targets[]` | usable OnPrem UserPassword servers: `name` (what `--config` takes), `label` (server/instance), `production` |
+| `otherTargets[]` | launch.json entries it cannot use, with `reason` (cloud, other auth) |
+| `target` | the server chosen with `--config` (or the only one) |
+
+**Publishing.** Show the user the preview in one short list (release tag and date, apps with
+versions in order, the server and whether it looks like production) and ask once to confirm.
+Then:
+
+- **You never see or handle the password.** Never ask for it, never set `GITCLONER_BC_PASSWORD`,
+  never put it in a command. GITCloner writes it to the AL CLI's DPAPI cache only for the publish
+  and removes it afterwards.
+- **The user runs the publish**, in their own terminal (not with `!`: that has no terminal for the
+  masked password prompt): `GITCloner al-release-publish <repo> --tag <tag> --config "<name>"`,
+  or GITCloner's menu *Strumenti AL > Pubblica Release su Server OnPrem*. It asks user and
+  password, confirms, and asks again for a production-looking server. Give them the exact line.
+- **Only exception:** credentials for that server are already saved in the AL CLI (a previous
+  publish with `--remember`). Then, after the user's explicit yes, you may run
+  `... --config "<name>" --force --json`: it uses the saved credentials (`credential: "saved"`).
+  If it fails with `Password mancante`, nothing is saved: hand it to the user as above. A
+  production-looking server (`production: true`) needs the user's explicit "yes, production"
+  before `--force`, every time.
+- **Result:** `apps[].status` `published` | `failed` | `skipped`, `detail` with the useful error
+  line ("utente o password rifiutati dal server" = wrong credentials), `logDir` with one log per
+  `al publishapp`. A failed app stops the rest (`skipped`).
+
+**No release, or a release without apps** ("non ha file .app ne' zip"): the repo's AL-Go
+pipelines may be off (custom property `branch-protection-enabled` = `false` makes every run fail
+at startup), or no release was ever cut. Say so; don't publish a local build instead unless the
+user asks (that is §3 on a cloud target, or the AL CLI by hand on OnPrem).
+
 ## 4. Find a repository, and clone one
 
 ```bash
@@ -146,6 +201,8 @@ one line. Read the cloned code; don't edit another repo unless the user asked fo
 
 ## Don'ts
 
+- Don't run `al-release-publish --force` unless §3b's exception holds, and never handle a BC
+  password in any form.
 - Don't run GITCloner without `--json` from an agent. Without a TTY it doesn't prompt, but you
   lose the structured result.
 - Don't edit `%APPDATA%\GITCloner\usersettings.json` or the `.gitcloner-symbols.json` markers.

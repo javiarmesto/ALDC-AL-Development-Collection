@@ -37,6 +37,19 @@ Live progress (al-conductor), read by the GITCloner control panel:
     python emit.py AldcAlive agent=al-implement-subagent tool=Bash        (the alive hook)
     python emit.py AldcGate  gate=fixloop                 (right before a mid-run stop-and-ask)
 
+Why a fix round happened, once per WP re-run, after its commit in the worktree (`--wt` measures
+whether the fix touched the test app, the production app or both):
+
+    python emit.py AldcFix wave=2 wp=3 fixRound=1 cause=<build|tests|review|red|lane|other>
+                   testsFailed=2 failKind=<assert|error|permission|setup|mixed|none>
+                   reviewCritical=0 reviewMajor=1 reviewMinor=0 area=<review area|none>
+                   rootCause=<impl-bug|test-bug|spec-gap|missing-symbol|env|flaky|style|other>
+                   buildErrors=0 diagCode=AL0118 --wt <worktree>
+
+AldcRunStart and AldcEstimate carry the stima-sviluppo model's prediction for the plan
+(modelP50Min / modelP80Min, from W and T; eta_model.json), and the live snapshot keeps it:
+eta.py and the GITCloner panel turn it into the time left.
+
 Ex-ante scope, once per run, right after AldcRunStart (counts parsed from the plan, not
 counted by the model):
 
@@ -121,19 +134,28 @@ EVENTS: dict[str, set[str]] = {
                  "fixLoops", "durationS"} | RUN_KEYS,
     "AldcWp": {"stage", "wave", "wp", "result", "fixRound", "durationS"} | RUN_KEYS,
     "AldcAlive": {"agent", "tool"} | RUN_KEYS,
+    "AldcFix": {"wave", "wp", "fixRound", "cause", "testsFailed", "failKind", "reviewCritical",
+                "reviewMajor", "reviewMinor", "area", "rootCause", "buildErrors", "diagCode"} | RUN_KEYS,
 }
 LIVE_EVENTS = {"AldcRunStart", "AldcWave", "AldcWp", "AldcRun", "AldcLane", "AldcEstimate",
-               "AldcGate"}
+               "AldcGate", "AldcFix"}
 # Events that advance a live run's active-time clock (AldcAlive included: it is the only
 # signal while subagents work between two conductor events).
 TICK_EVENTS = LIVE_EVENTS | {"AldcAlive"}
 STRING_KEYS = {"tier", "lane", "outcome", "result", "action", "hook", "decision", "envType",
                "stage", "verdict", "req", "runId", "agent", "tool", "model", "estSource",
-               "issueNo", "gate", "source"}
+               "issueNo", "gate", "source", "cause", "failKind", "area", "rootCause", "diagCode"}
 # String keys whose value must also come from a closed set.
 ENUM_VALUES = {"estSource": {"stima-sviluppo", "manual", "none"},
                "source": {"spec", "user", "freshdesk", "history", "branch", "brief"},
-               "gate": {"fixloop", "conflict", "stall", "blocked", "contradiction", "other", "autostop"}}
+               "gate": {"fixloop", "conflict", "stall", "blocked", "contradiction", "other", "autostop"},
+               "cause": {"build", "tests", "review", "red", "lane", "other"},
+               "failKind": {"assert", "error", "permission", "setup", "mixed", "none"},
+               "area": {"extension-model", "object-economy", "naming", "performance", "errors",
+                        "events", "tests", "hygiene", "docs", "comments", "spec", "other", "none"},
+               "rootCause": {"impl-bug", "test-bug", "spec-gap", "missing-symbol", "env", "flaky",
+                             "style", "other"}}
+RE_DIAG_CODE = re.compile(r"^[A-Z]{2,6}\d{2,5}$")
 RE_TOKEN = re.compile(r"^[A-Za-z0-9_.:-]{1,40}$")
 RE_NUM = re.compile(r"^-?\d+(?:\.\d+)?$")
 # Keys that stay strings even when they look numeric (a req called "042", an Issue "1234").
@@ -304,6 +326,17 @@ def numstat_totals(base: str, cwd: str) -> dict[str, float]:
     return {k: float(v) for k, v in t.items()}
 
 
+def fix_diff(wt: str) -> dict[str, float]:
+    """What a fix round changed, from the WP worktree's last commit (the conductor commits the
+    fix there before merging): AL lines added in the test app vs the production app, AL lines
+    removed. Tells a test that was wrong from code that was wrong without asking anyone."""
+    t = numstat_totals("HEAD~1", wt)
+    if not t:
+        return {}
+    return {"fixAddedTest": t.get("alAddedTest", 0.0), "fixAddedProd": t.get("alAddedProd", 0.0),
+            "fixRemoved": t.get("alRemoved", 0.0), "fixFiles": t.get("filesChanged", 0.0)}
+
+
 # --- ex-ante scope: the plan file -----------------------------------------------------------
 
 def _md_tables(lines: list[str]) -> list[tuple[list[str], list[list[str]]]]:
@@ -371,25 +404,68 @@ def _open_questions(plan_text: str, plan_path: str) -> int:
 RE_BASE = re.compile(r"\*\*Base:\*\*\s*`?\s*([0-9a-fA-F]{7,40})\b")
 
 
-def plan_base(req: str, cwd: str) -> str:
-    """The `**Base:**` commit of this requirement's plan, for an AldcRun the caller sent without
-    --numstat-base. Looks where the conductor writes it and where the closing step archives it."""
+def plan_paths(req: str, cwd: str) -> list[str]:
+    """Every `{req}.plan.md` of this requirement: where the conductor writes it and where the
+    closing step archives it."""
     if not req or not RE_TOKEN.match(req) or ".." in req:
-        return ""
+        return []
     import glob
 
     top = (_git(["rev-parse", "--show-toplevel"], cwd) or "").strip() or cwd
+    out: list[str] = []
     for root in dict.fromkeys((cwd, top)):
         for pat in ("requirements/*", "*/requirements/*", ".github/plans"):
-            for path in sorted(glob.glob(os.path.join(root, pat, req, f"{req}.plan.md"))):
-                try:
-                    with open(path, encoding="utf-8", errors="replace") as fh:
-                        m = RE_BASE.search(fh.read(400_000))
-                except OSError:
-                    continue
-                if m:
-                    return m.group(1)
+            out += sorted(glob.glob(os.path.join(root, pat, req, f"{req}.plan.md")))
+    return list(dict.fromkeys(out))
+
+
+def plan_base(req: str, cwd: str) -> str:
+    """The `**Base:**` commit of this requirement's plan, for an AldcRun the caller sent without
+    --numstat-base."""
+    for path in plan_paths(req, cwd):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                m = RE_BASE.search(fh.read(400_000))
+        except OSError:
+            continue
+        if m:
+            return m.group(1)
     return ""
+
+
+def eta_model() -> dict[str, float]:
+    """Coefficients of the stima-sviluppo AI-time model (bc-cons skill-stima-effort-ai), kept in
+    eta_model.json so the estimate, the live ETA and the GITCloner panel use the same numbers."""
+    model = {"a": 24.6, "b": 0.05, "c": 0.48, "p80Factor": 1.8}
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "eta_model.json"),
+                  encoding="utf-8") as fh:
+            raw = json.load(fh)
+        model.update({k: float(raw[k]) for k in model if isinstance(raw.get(k), (int, float))})
+    except (OSError, ValueError):
+        pass
+    return model
+
+
+def model_minutes(w: float, t: float) -> dict[str, float]:
+    """Predicted active minutes of a whole run from its plan: W = weighted objects (S1/M2/L4),
+    T = planned test codeunits. Empty when the plan gave no objects."""
+    if w <= 0:
+        return {}
+    m = eta_model()
+    p50 = m["a"] * w ** m["b"] * (1 + max(0.0, t)) ** m["c"]
+    return {"modelP50Min": round(p50, 1), "modelP80Min": round(p50 * m["p80Factor"], 1),
+            "modelW": float(w), "modelT": float(t)}
+
+
+def plan_model(req: str, cwd: str) -> dict[str, float]:
+    """model_minutes() for this requirement's plan, found by req."""
+    for path in plan_paths(req, cwd):
+        pm, _ = parse_plan(path, cwd)
+        found = model_minutes(pm["objWeighted"], pm["testCodeunitsPlanned"])
+        if found:
+            return found
+    return {}
 
 
 RE_SPEC_ISSUE = re.compile(r"^\*\*BC Issue:\*\*[ \t]*([1-9][0-9]{0,9}|none)\b", re.M | re.I)
@@ -555,6 +631,9 @@ def build(event: str, pairs: list[str], cwd: str, session: str = "") -> tuple[di
             continue
         if RE_NUM.match(v) and k not in NEVER_NUMERIC:
             meas[k] = float(v)
+        elif k == "diagCode":
+            if RE_DIAG_CODE.match(v):
+                props[k] = v
         elif k in STRING_KEYS and RE_TOKEN.match(v) and v in ENUM_VALUES.get(k, {v}):
             props[k] = v
     v = plugin_version()
@@ -693,6 +772,9 @@ def apply_live(event: str, props: dict, meas: dict, snap: dict, cwd: str, sessio
                      "wpsPlanned": int(meas.get("wpsPlanned") or snap.get("wpsPlanned") or 0)})
         snap.pop("outcome", None)
         snap.pop("endedAt", None)
+        if meas.get("modelP50Min"):
+            snap["model"] = {k: meas[k] for k in ("modelP50Min", "modelP80Min", "modelW", "modelT")
+                             if k in meas}
     elif event in ("AldcRun", "AldcEstimate") and props.get("req") and props["req"] != snap.get("req"):
         # A session that never saw this run's AldcRunStart: still key the event to its run.
         # No startedAt, so no wallMinutes — but the run's attempts and dedupe still apply.
@@ -701,6 +783,9 @@ def apply_live(event: str, props: dict, meas: dict, snap: dict, cwd: str, sessio
     if snap.get("runId"):
         props.setdefault("req", snap.get("req", ""))
         props.setdefault("runId", snap["runId"])
+    if event == "AldcEstimate" and meas.get("modelP50Min") and snap.get("runId"):
+        snap["model"] = {k: meas[k] for k in ("modelP50Min", "modelP80Min", "modelW", "modelT")
+                         if k in meas}
 
     if fresh:
         snap.update({"activeS": 0.0, "humanWaitS": 0.0, "lastEventAt": now})
@@ -742,6 +827,10 @@ def apply_live(event: str, props: dict, meas: dict, snap: dict, cwd: str, sessio
             wp.update({"wave": wave or wp.get("wave"), "state": props.get("result") or "done",
                        "endedAt": now, "durationS": meas.get("durationS")})
         snap.setdefault("wps", {})[key] = wp
+    elif event == "AldcFix" and "wp" in meas:
+        wp = (snap.get("wps") or {}).get(str(int(meas["wp"]))) or {}
+        if wp.get("durationS"):
+            meas["fixWpS"] = float(wp["durationS"])
     elif event == "AldcLane":
         snap["lane"] = {"result": props.get("result"), "at": now,
                         "passed": meas.get("passed"), "failed": meas.get("failed")}
@@ -856,6 +945,7 @@ def apply_attempts(event: str, props: dict, meas: dict, snap: dict, reg: dict,
     cur["waitS"] = float(snap.get("humanWaitS") or 0)
     e["activeSecondsTotal"] = float(round(sum(float(x.get("activeS") or 0) for x in e["att"].values())))
     e["updatedAt"] = now
+    snap["activeTotalS"] = e["activeSecondsTotal"]
     if event == "AldcEstimate":
         if e.get("estimatedAt"):
             return False
@@ -940,6 +1030,11 @@ def main(argv: list[str]) -> int:
         i = rest.index("--plan")
         plan = rest[i + 1] if i + 1 < len(rest) else ""
         rest = rest[:i] + rest[i + 2:]
+    wt = ""
+    if "--wt" in rest:
+        i = rest.index("--wt")
+        wt = rest[i + 1] if i + 1 < len(rest) else ""
+        rest = rest[:i] + rest[i + 2:]
     cwd = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
     data = os.environ.get("CLAUDE_PLUGIN_DATA") or os.path.join(
         os.path.expanduser("~"), ".claude", "aldc-plugin-data")
@@ -993,9 +1088,14 @@ def main(argv: list[str]) -> int:
         if event == "AldcEstimate":
             pm, pp = parse_plan(plan, cwd)
             meas.update(pm)
+            meas.update(model_minutes(pm["objWeighted"], pm["testCodeunitsPlanned"]))
             for k, v in pp.items():
                 props.setdefault(k, v)
             props.setdefault("estSource", "none")
+        if event == "AldcRunStart" and props.get("req"):
+            meas.update(plan_model(props["req"], cwd))
+        if event == "AldcFix" and wt and os.path.isdir(wt):
+            meas.update(fix_diff(wt))
         import ident
 
         full_session = ident.session_id(session)
@@ -1111,6 +1211,7 @@ def self_test() -> int:
     ]
     checks += _self_test_duration(cwd) + _self_test_gate_wait(cwd) + _self_test_attempts(cwd) + _self_test_estimate(cwd)
     checks += _self_test_numstat() + _self_test_privacy(cwd) + _self_test_issue(cwd)
+    checks += _self_test_model_and_fix(cwd)
     ok = True
     for name, passed in checks:
         print(f"  {'PASS' if passed else 'FAIL'}  {name}")
@@ -1280,6 +1381,43 @@ def _self_test_estimate(cwd: str) -> list[tuple[str, bool]]:
          and ep.get("estSource") == "stima-sviluppo" and ep.get("issueNo") == "1234"),
         ("estimate keyed to the run", ekept and ep.get("runId") and em.get("attempt") == 1.0),
         ("second estimate for the run dropped", ev[2][2] is False),
+    ]
+
+
+def _self_test_model_and_fix(cwd: str) -> list[tuple[str, bool]]:
+    here = os.path.dirname(os.path.abspath(__file__))
+    pm, _ = parse_plan(os.path.join(here, "fixtures", "sample.plan.md"), cwd)
+    mm = model_minutes(pm["objWeighted"], pm["testCodeunitsPlanned"])
+    expect = 24.6 * 19 ** 0.05 * 4 ** 0.48
+    reg: dict = {}
+    snap, ev = _run([("AldcRunStart", ["req=M-01"], 0),
+                     ("AldcEstimate", [], 10),
+                     ("AldcWp", ["stage=start", "wave=1", "wp=2", "fixRound=1"], 12),
+                     ("AldcWp", ["stage=end", "wave=1", "wp=2", "result=done"], 18),
+                     ("AldcFix", ["wave=1", "wp=2", "fixRound=1", "cause=tests", "failKind=assert",
+                                  "rootCause=test-bug", "area=none", "diagCode=AL0118",
+                                  "testsFailed=2"], 20),
+                     ("AldcFix", ["cause=because the test was wrong", "rootCause=bad",
+                                  "diagCode=../etc", "area=C:/secret"], 30)], cwd,
+                    "sess-0009-model", {}, reg)
+    fp, fm, _ = ev[4]
+    bp, _, _ = ev[5]
+    mm_with = dict(mm)
+    snap2 = apply_live("AldcEstimate", {"runId": snap.get("runId")}, mm_with, dict(snap), cwd,
+                       "sess-0009-model", now=40)
+    return [
+        ("model P50 from W and T", abs(mm["modelP50Min"] - round(expect, 1)) < 0.05
+         and mm["modelW"] == 19 and mm["modelT"] == 3),
+        ("model P80 = P50 x factor", abs(mm["modelP80Min"] - round(expect * 1.8, 1)) < 0.05),
+        ("no objects -> no model", model_minutes(0, 3) == {}),
+        ("estimate stores the model in the snapshot",
+         snap2.get("model", {}).get("modelP50Min") == mm["modelP50Min"]),
+        ("snapshot carries active time across attempts", "activeTotalS" in snap),
+        ("fix event keyed to the run", fp.get("runId") == snap.get("runId") and fm.get("fixRound") == 1),
+        ("fix round carries the WP re-run's duration", fm.get("fixWpS") == 6.0),
+        ("fix enums and diag code kept", fp.get("cause") == "tests" and fp.get("rootCause") == "test-bug"
+         and fp.get("failKind") == "assert" and fp.get("diagCode") == "AL0118"),
+        ("fix free text rejected", not ({"cause", "rootCause", "diagCode", "area"} & set(bp))),
     ]
 
 

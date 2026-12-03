@@ -1,0 +1,8 @@
+{
+  "source": "bc-cons skill-stima-effort-ai Pattern 3, refit 2026-11-17 on 33 al-conductor runs",
+  "formula": "P50 = a x W^b x (1+T)^c active minutes, P80 = P50 x p80Factor",
+  "a": 24.6,
+  "b": 0.05,
+  "c": 0.48,
+  "p80Factor": 1.8
+}

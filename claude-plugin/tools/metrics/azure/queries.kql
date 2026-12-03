@@ -446,3 +446,104 @@ customEvents
 | summarize runs = count() by week = startofweek(timestamp), state
 | evaluate pivot(state, sum(runs))
 | order by week desc;
+
+// X6. fix_causes — why WPs go back for a fix round (bc-dev 10.11+, AldcFix: one row per WP
+// re-run). cause = what sent it back (build · tests · review · red · lane · other); rootCause =
+// what was really wrong, from the implementer (impl-bug · test-bug · spec-gap · missing-symbol ·
+// env · flaky · style · other); changed = where the fix landed, measured from the worktree diff
+// (test app, production app, both). wpMin = minutes the re-run WP took (the review and lane run
+// after it are not in it). Fix rounds are the strongest correlate of run time (+0.66).
+customEvents
+| where name == "AldcFix" and timestamp > ago(90d)
+| where tostring(customDimensions.exclude) != "true"
+| extend cause = tostring(customDimensions.cause), rootCause = tostring(customDimensions.rootCause),
+         failKind = tostring(customDimensions.failKind), area = tostring(customDimensions.area),
+         diagCode = tostring(customDimensions.diagCode),
+         addTest = todouble(customMeasurements.fixAddedTest), addProd = todouble(customMeasurements.fixAddedProd),
+         wpMin = todouble(customMeasurements.fixWpS) / 60
+| extend changed = case(isnull(addTest) and isnull(addProd), "unknown", addTest > 0 and addProd > 0, "both",
+                        addTest > 0, "test only", addProd > 0, "prod only", "nothing")
+| summarize rounds = count(), runs = dcount(tostring(customDimensions.runId)),
+            medianWpMin = round(percentile(wpMin, 50), 1), totalWpMin = round(sum(wpMin), 0)
+          by cause, rootCause, failKind, area, changed
+| order by rounds desc;
+
+// X6b. fix_causes_by_diag — the diagnostics behind build-caused fix rounds.
+customEvents
+| where name == "AldcFix" and timestamp > ago(90d) and tostring(customDimensions.cause) == "build"
+| summarize rounds = count() by diagCode = tostring(customDimensions.diagCode)
+| order by rounds desc;
+
+// X7. fix_causes_inferred — the same question for runs before AldcFix, inferred per wave: a wave
+// with fixLoops > 0 is "review" when its verdict says it was revised, "tests" when a lane run
+// inside the wave had failures, both, or "unexplained" (no lane run of the wave carries the
+// runId — older lanes did not — or the build sent it back). A rough split, not a cause.
+let waves = customEvents
+| where name == "AldcWave" and tostring(customDimensions.stage) == "end" and timestamp > ago(90d)
+| extend runId = tostring(customDimensions.runId), wave = toint(customMeasurements.wave),
+         fix = todouble(customMeasurements.fixLoops), v = toupper(tostring(customDimensions.verdict)),
+         dur = todouble(customMeasurements.durationS), endAt = timestamp
+| where isnotempty(runId);
+let starts = customEvents
+| where name == "AldcWave" and tostring(customDimensions.stage) == "start" and timestamp > ago(90d)
+| summarize startAt = min(timestamp) by runId = tostring(customDimensions.runId), wave = toint(customMeasurements.wave);
+let lanes = customEvents
+| where name == "AldcLane" and tostring(customDimensions.result) == "ran" and timestamp > ago(90d)
+| extend runId = tostring(customDimensions.runId), at = timestamp,
+         red = coalesce(todouble(customMeasurements.failed), 0.0) + coalesce(todouble(customMeasurements.errored), 0.0)
+| where isnotempty(runId);
+waves
+| join kind=leftouter starts on runId, wave
+| join kind=leftouter lanes on runId
+| where isnull(at) or (at between (startAt .. endAt))
+| summarize laneRuns = countif(isnotnull(at)), laneRed = countif(red > 0) by runId, wave, fix, v, dur
+| extend reviewFix = v has "REVISION" or v has "AFTER_FIX" or v has "FIXES" or v has "REVISED" or v has "NEEDS_FIX"
+| extend cls = case(fix == 0, "no fix", reviewFix and laneRed > 0, "review + tests", reviewFix, "review",
+                    laneRed > 0, "tests", "unexplained")
+| summarize waves = count(), fixRounds = sum(fix), medianWaveMin = round(percentile(dur, 50) / 60, 1) by cls
+| order by waves desc;
+
+// X8. fix_rules — which rule sent each WP back (bc-dev 10.11+). Every review finding carries
+// its rule in AldcPhase.findingRules (severity~WP~rule): a BCQuality article path, a compiler
+// or analyzer code, native:<area> (native:conformance:<article> = an undeclared deviation),
+// agent, or untagged. Blocking = CRITICAL or MAJOR. fixRounds = AldcFix rows of the same run,
+// wave and WP with cause review, so a rule that blocks often but is cheap to fix shows here.
+let reviews = customEvents
+| where name == "AldcPhase" and tostring(customDimensions.agent) == "al-review-subagent" and timestamp > ago(90d)
+| where isnotempty(tostring(customDimensions.findingRules))
+| extend runId = tostring(customDimensions.runId), wave = toint(customDimensions.phase)
+| mv-expand f = split(tostring(customDimensions.findingRules), "|") to typeof(string)
+| extend p = split(f, "~")
+| extend sev = tostring(p[0]), wp = toupper(trim_start("WP-", tostring(p[1]))), rule = tostring(p[2])
+| where sev in ("CRITICAL", "MAJOR");
+let fixes = customEvents
+| where name == "AldcFix" and tostring(customDimensions.cause) == "review" and timestamp > ago(90d)
+| extend runId = tostring(customDimensions.runId), wave = toint(customMeasurements.wave),
+         wp = toupper(trim_start("WP-", tostring(customDimensions.wp))),
+         wpMin = todouble(customMeasurements.fixWpS) / 60
+| summarize fixRounds = count(), fixMin = sum(wpMin) by runId, wave, wp;
+reviews
+| join kind=leftouter fixes on runId, wave, wp
+| extend family = case(rule startswith "native:conformance:" or rule has "/knowledge/", "BCQuality",
+                       rule matches regex @"^[A-Z]{2,3}\d{4}$", "compiler/analyzer",
+                       rule startswith "native:", "native check", rule)
+| summarize blocking = count(), reviews = dcount(strcat(runId, "/", wave)), runs = dcount(runId),
+            fixRounds = sum(coalesce(fixRounds, 0)), fixMin = round(sum(coalesce(fixMin, 0.0)), 0)
+          by family, rule
+| order by blocking desc;
+
+// X8b. worklist_lever — is the implementer's worklist check (bc-dev 10.11+) working? Per week:
+// reviews sent back, how many of them had an undeclared BCQuality deviation among the blocking
+// findings, and the undeclared count from the 📚 line. Baseline before 10.11 (one PC, 17 reviews
+// sent back): 9 with an undeclared deviation, 2 of them with nothing else blocking.
+customEvents
+| where name == "AldcPhase" and tostring(customDimensions.agent) == "al-review-subagent" and timestamp > ago(180d)
+| extend verdict = tostring(customDimensions.verdict), rules = tostring(customDimensions.findingRules),
+         undeclared = todouble(customMeasurements.undeclared)
+| where isnotempty(verdict)
+| extend blockingConformance = rules matches regex @"(CRITICAL|MAJOR)~[^|]*~(native:conformance:|[a-z]+/knowledge/)"
+| summarize reviews = count(), sentBack = countif(verdict == "NEEDS_REVISION"),
+            sentBackWithUndeclared = countif(verdict == "NEEDS_REVISION" and (blockingConformance or undeclared > 0)),
+            avgUndeclared = round(avg(undeclared), 2), withRules = countif(isnotempty(rules))
+          by week = startofweek(timestamp), version = tostring(customDimensions.pluginVersion)
+| order by week desc;
