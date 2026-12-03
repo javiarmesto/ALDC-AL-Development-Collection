@@ -74,9 +74,16 @@ function excludeWorktrees(project) {
   }
 }
 
+/** Whether project is a git repository's main checkout: { ok } or { ok: false, reason }. */
+function checkout(project) {
+  if (git(project, ['rev-parse', '--git-dir'], { allowFail: true }).status !== 0) return { ok: false, reason: `${project} is not a git repository: the ticket path with worktrees needs one` };
+  if (!same(mainCheckout(project), project)) return { ok: false, reason: 'run prepare from the main checkout, not from a worktree' };
+  return { ok: true };
+}
+
 function prepare(project, req) {
-  if (git(project, ['rev-parse', '--git-dir'], { allowFail: true }).status !== 0) throw new Error(`${project} is not a git repository: the ticket path with worktrees needs one`);
-  if (!same(mainCheckout(project), project)) throw new Error('run prepare from the main checkout, not from a worktree');
+  const where = checkout(project);
+  if (!where.ok) throw new Error(where.reason);
   excludeWorktrees(project);
   const branch = branchName(req);
   const current = currentBranch(project);
@@ -271,4 +278,4 @@ function main(argv) {
 }
 
 if (require.main === module) process.exitCode = main(process.argv);
-module.exports = { prepare, integrateTicket, discard, commitIntegration, cleanup, status, objectsIn, matchesShared, changedFiles, agentWorktrees, main };
+module.exports = { checkout, prepare, integrateTicket, discard, commitIntegration, cleanup, status, objectsIn, matchesShared, changedFiles, agentWorktrees, main };

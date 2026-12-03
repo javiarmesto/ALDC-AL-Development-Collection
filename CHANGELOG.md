@@ -1,5 +1,16 @@
 # ALDC Changelog
 
+## [Claude Code plugin 6.0.3] - 2026-12-03
+
+Fixes from the first unattended factory pilot. `aldc` and `aldc-extras` move to 6.0.3.
+
+### Fixed
+- **A factory run outside the main checkout paid for research and the cut before stopping.** The main-checkout check lived in `integrate.js prepare`, after the researcher and the cutter. They wrote `research.md` and the tickets inside the worktree, so the next run repeated them (about 2 USD lost). `factory.js` now checks first, through the new `integrate.js checkout()`, and blocks before any role runs. `blocked.md` says why.
+- **A Git Bash path in `--verify`, `--test` or `--certified` failed on every try on Windows.** The runner runs these commands with `shell: true`, which is cmd.exe on Windows. There, `node "/c/Users/.../al-verify.js"` resolves to `C:\c\Users\...` and fails with "Cannot find module". In the pilot, three integrator calls (about 1.4 USD) "fixed" code that compiled. On Windows the runner now rewrites `/x/...` at the start of a token to `X:/...`.
+- **A wave that stayed red was committed like a finished one.** `finish()` committed the integration before it checked the build. It still commits, so a resumed run starts from a clean tree, but the message is now `wip(<req>): integrate …, build red (blocked)`, and `factory-run.json` marks the commit `red: true`.
+- **A failed verify left no cause in `factory-run.json`.** A failed `verify`, `test` or `certified` step now records `error`: the first error line of its output.
+- **A permission set entry granted more than its criteria allowed.** In the pilot, an implementer reported a hedged entry with direct `R` on tables that the spec reached only through a facade codeunit with indirect permissions. The integration step applied it as written, and the final review blocked the run. Implementers now report shared-file entries as exact AL, with the permission letters the criteria require. The integration step checks permission letters against `tickets/criteria.md` and `decisions.md` before writing, and never grants more. The `tickets` skill now treats the access level as a criterion: the ticket that builds a facade names the indirect letters in its AC. The permission set keeps a single writer, the integration step.
+
 ## [Claude Code plugin 6.0.2] - 2026-12-01
 
 Fewer duplicates between ALDC, aldc-verify and BCQuality. `aldc` and `aldc-extras` move to 6.0.2.
