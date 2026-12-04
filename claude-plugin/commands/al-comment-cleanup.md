@@ -11,7 +11,8 @@ argument-hint: "[folder or app path]"
 # AL comment cleanup
 
 DSC hard rule: code carries no comments except `///` doc comments (and, in test codeunits, the
-`// [FEATURE] [SCENARIO] [GIVEN] [WHEN] [THEN]` lines). The comment guard stops new ones; this
+`// [FEATURE] [SCENARIO] [GIVEN] [WHEN] [THEN]` lines, and the required comment beside each
+`Commit()`). The comment guard stops new ones; this
 command removes the ones already there. Old comments are not harmless: agents read them as
 instructions, and many were left by AI and are stale or wrong.
 
@@ -36,12 +37,14 @@ The main thread never edits AL itself (main-thread guard).
 Brief for each task (fill in the file list and the comment list for those files):
 
 > Remove the comments listed below from these AL files. DSC hard rule: no comments in code except
-> `///` doc comments (and `// [GIVEN]`-style lines in test codeunits). Do not commit and do not
+> `///` doc comments (and `// [GIVEN]`-style lines in test codeunits). Keep the one comment
+> beside each `Commit()`: it is required; if a `Commit()` has none, add one saying why it commits
+> there. Do not commit and do not
 > create branches: other batches run in the same working tree. For each comment decide:
 > 1. **Restates the code, section header, ticket or change marker (`//<< MD 050624`), TODO with
 >    no open work, commented-out code** → delete it.
 > 2. **Documentation** (what a procedure is for, who calls it, an ordering or transaction
->    constraint such as a required `Commit()`, an edge case) → move it into the enclosing
+>    constraint, an edge case) → move it into the enclosing
 >    procedure's or object's `///` doc comment (`<summary>`, or `<remarks>` for the rest), then
 >    delete the inline comment. Add the doc comment if the procedure has none.
 > 3. **The code can say it** → rename a local variable or a local/internal procedure, extract a

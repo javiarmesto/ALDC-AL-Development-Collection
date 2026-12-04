@@ -89,6 +89,7 @@ Code carries **no comments** except documentation comments. A guard
   included), fields, enums and enum values.
 - In test codeunits only: `// [FEATURE]`, `// [SCENARIO]`, `// [GIVEN]`, `// [WHEN]`, `// [THEN]`
   lines (Microsoft's test convention). Nothing else in a test is a comment either.
+- Beside a `Commit()` call: one `//` comment beside every `Commit()` call, on the same line or the line just above, saying why the commit is needed there (the analyzer warns on a Commit() without one, so it is required). The only place a `//` comment is required.
 
 **Forbidden**
 - Inline `//` and block `/* */` comments of any kind: explanations, section headers ("// Sync
@@ -111,7 +112,7 @@ A doc comment must always include, alongside `<summary>`:
 - `<param name="...">` for **every** parameter (including `var` parameters and event parameters like `IsHandled`)
 - `<returns>` whenever the procedure has a return value
 - `<remarks>` for anything beyond the core summary — callers, edge cases, scope limitations,
-  ordering constraints (a required `Commit()`), "not yet implemented" notes. Keep this prose out
+  ordering constraints, "not yet implemented" notes. Keep this prose out
   of `<summary>` so the summary stays a one-line statement of what the procedure does.
 
 ### Examples
@@ -160,8 +161,8 @@ begin
 end;
 ```
 
-Bad: inline comments. The first two restate the code; the third defends a choice that belongs
-in `<remarks>`; the last is dead code.
+Bad: inline comments. The first two restate the code; the last is dead code. The comment beside
+`Commit()` is the one that stays: it is required.
 
 ```al
 procedure ClaimAndSendRun(var AgentRun: Record "DSC Agent Run")
@@ -180,7 +181,8 @@ begin
 end;
 ```
 
-Good: the same logic. The name says what happens, `<remarks>` carries the ordering constraint.
+Good: the same logic. The name says what happens, `<remarks>` carries the ordering constraint,
+and the only body comment is the required one beside `Commit()`.
 
 ```al
 /// <summary>
@@ -193,7 +195,10 @@ begin
     if AgentRun.Claimed then
         exit;
 
-    CommitClaim(AgentRun);
+    AgentRun.Claimed := true;
+    AgentRun.Modify();
+    // The claim must be visible to every session before sending
+    Commit();
     SendRun(AgentRun);
 end;
 ```

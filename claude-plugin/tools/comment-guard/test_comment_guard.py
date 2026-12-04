@@ -35,6 +35,21 @@ class Offenders(unittest.TestCase):
         self.assertEqual(bodies("codeunit 50100 X\n{\n" + body + "}\n", "al"),
                          ["// [GIVEN] A released order", "// because it is faster"])
 
+    def test_al_comment_beside_commit_allowed(self):
+        text = (
+            "    // the job queue must see the claim before the run starts\n"
+            "    Commit();\n"
+            "    Commit(); // release the lock before the HTTP call\n"
+            "    // not about a commit\n"
+            "    Rec.Modify();\n"
+            "    // first line\n"
+            "    // second line\n"
+            "    Commit();\n")
+        self.assertEqual(bodies(text, "al"), ["// not about a commit", "// first line"])
+
+    def test_commit_exception_is_al_only(self):
+        self.assertEqual(bodies("// why\nCommit();\n", "cs"), ["// why"])
+
     def test_al_quoted_identifier_is_not_a_comment(self):
         self.assertEqual(bodies('Rec."Sell-to // No." := 1;\n', "al"), [])
 
