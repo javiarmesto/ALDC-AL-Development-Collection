@@ -174,8 +174,10 @@ async function runFactory(opts) {
   function shell(kind, command) {
     if (!command) { note(kind, { result: 'not-run', reason: `no ${kind} command` }); return { ok: true, notRun: true, output: '' }; }
     const r = spawnSync(command, { cwd: project, shell: true, encoding: 'utf8', timeout: 20 * 60e3, maxBuffer: 64 << 20 });
-    const output = ((r.stdout || '') + (r.stderr || '')).slice(-6000);
-    note(kind, { command, exit: r.status, result: r.status === 0 ? 'pass' : 'fail', ...(r.status === 0 ? {} : { error: firstError(output) || (r.error ? r.error.message : '') }) });
+    const full = (r.stdout || '') + (r.stderr || '');
+    const output = full.slice(-6000);
+    // 6.0.4: the first error is looked for in the whole output; the tail kept for the fixer may have lost it.
+    note(kind, { command, exit: r.status, result: r.status === 0 ? 'pass' : 'fail', ...(r.status === 0 ? {} : { error: firstError(full) || (r.error ? r.error.message : '') }) });
     return { ok: r.status === 0, output, stdout: r.stdout || '' };
   }
   /** verify (and test) until green, sending failures to one integrator; false after the last try. */

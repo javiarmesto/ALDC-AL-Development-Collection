@@ -388,3 +388,12 @@ test('6.0.4: a Validation-Report whose title sits inside the JSON block is read,
   assert.strictEqual(run.outcome, 'finished');
   assert.strictEqual(run.steps.filter((s) => s.kind === 'validation').length, 1);
 });
+test('6.0.4: the first error line comes from the whole output, not the 6,000-character tail', async () => {
+  const { root } = project();
+  const check = path.join(root, 'check.js');
+  fs.writeFileSync(check, `console.log('App/src/T-01.Codeunit.al(3,5): error AL0118: The name "Foo" does not exist'); console.log('warning line '.repeat(1000)); process.exit(1)`);
+  const crew = { ...JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'tools', 'factory', 'crew.json'), 'utf8')), caps: { budgetUsd: 15, hours: 2, retries: 0 } };
+  const { run } = await factory(root, script(), { verify: `node "${check}"`, crew });
+  const v = run.steps.find((s) => s.kind === 'verify');
+  assert.match(v.error, /error AL0118/);
+});
