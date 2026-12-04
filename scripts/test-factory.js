@@ -407,3 +407,27 @@ test('6.0.4: Git Bash paths are rewritten only when X:/<first segment> exists', 
   assert.deepStrictEqual(seen, ['C:/Users', 'V:/health', 'C:/nope']);
   assert.strictEqual(F.nativePaths('curl /v/ --x', 'win32', () => true), 'curl /v/ --x');   // no segment: nothing to check
 });
+
+test('6.0.4: S3 risk domains with no test run leave a human sign-off list in factory-run.json and the report prompt', async () => {
+  const { root, dir } = project();
+  fs.writeFileSync(path.join(dir, 'demo.bcq-criteria.json'), JSON.stringify([
+    { object: 'PermissionSet 50149 Demo', path: 'microsoft/knowledge/security/indirect-permissions-for-elevated-access.md', domain: 'security' },
+    { object: 'Codeunit 50100 Feature T-01', path: 'microsoft/knowledge/finance/post-ledger-entries-through-posting-codeunits.md', domain: 'finance' },
+    { object: 'Table 50110 Setup', path: 'microsoft/knowledge/data-modeling/setup-table-is-a-singleton.md', domain: 'data-modeling' },
+  ]));
+  const { run, calls } = await factory(root, script());
+  assert.strictEqual(run.outcome, 'finished', run.reason);
+  assert.deepStrictEqual(run.signoff.map((x) => x.domain), ['permissions', 'posting']);
+  assert.deepStrictEqual(run.signoff[0].objects, ['PermissionSet 50149 Demo']);
+  assert.deepStrictEqual(run.signoff[1].criteria, ['microsoft/knowledge/finance/post-ledger-entries-through-posting-codeunits.md']);
+  const saved = JSON.parse(fs.readFileSync(path.join(dir, 'factory-run.json'), 'utf8')).runs.at(-1);
+  assert.strictEqual(saved.signoff.length, 2);
+  assert.match(calls.find((c) => c.role === 'reporter').prompt, /Human sign-off.*permissions, posting/);
+  // Tests that ran green sign it; a spec without risk domains has nothing to sign.
+  assert.deepStrictEqual(F.signoff(dir, 'demo', [{ kind: 'test', result: 'pass' }]), []);
+  assert.deepStrictEqual(F.signoff(dir, 'other', []), []);
+  const plain = project();
+  const { run: r2, calls: c2 } = await factory(plain.root, script());
+  assert.deepStrictEqual(r2.signoff, []);
+  assert.doesNotMatch(c2.find((c) => c.role === 'reporter').prompt, /Human sign-off/);
+});

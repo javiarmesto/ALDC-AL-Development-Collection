@@ -87,6 +87,26 @@ function nativePaths(command, platform = process.platform, exists = fs.existsSyn
     (segment && exists(`${drive.toUpperCase()}:/${segment}`) ? `${pre}${drive.toUpperCase()}:/${segment}` : all));
 }
 
+/** 6.0.4: what a human must still sign when the spec cites a risk domain (S3: permissions, ledger
+ * posting) and no test ran green (S6). Read from <req>.bcq-criteria.json; [] when nothing applies. A
+ * finished run with items here is finished, not signed off. */
+const RISK = [
+  { domain: 'permissions', match: (r) => /^security$/i.test(r.domain || '') || /permission/i.test(`${r.path || ''} ${r.object || ''}`),
+    check: 'In a BC environment, run the scenarios with a user who holds only the extension permission set(s), not SUPER' },
+  { domain: 'posting', match: (r) => /^finance$/i.test(r.domain || '') || /ledger|posting/i.test(r.path || ''),
+    check: 'In a BC environment, post a real document and check the entries it creates' },
+];
+function signoff(dir, req, steps = []) {
+  if (steps.some((x) => x.kind === 'test' && x.result === 'pass')) return [];
+  let rows;
+  try { rows = JSON.parse(read(path.join(dir, `${req}.bcq-criteria.json`))); } catch { return []; }
+  rows = (Array.isArray(rows) ? rows : rows?.criteria || []).filter((r) => r && typeof r === 'object');
+  return RISK.map(({ domain, match, check }) => {
+    const hit = rows.filter(match);
+    return hit.length ? { domain, check, objects: [...new Set(hit.map((r) => r.object).filter(Boolean))], criteria: [...new Set(hit.map((r) => r.path).filter(Boolean))] } : null;
+  }).filter(Boolean);
+}
+
 // ── Prompts (host-neutral: the agent's own contract does the rest) ────────────────────
 const P = {
   researcher: (req, dir) => `Research for requirement ${req}. Read the approved spec ${path.join(dir, `${req}.spec.md`)}${fs.existsSync(path.join(dir, `${req}.architecture.md`)) ? ' and its architecture' : ''}. Return structured findings (AL objects, dependencies, event architecture with its Standard Flow, test project structure), not a plan.`,
@@ -121,7 +141,7 @@ const P = {
     '- Code: the app and test folders of this project.',
     'Return the Validation-Report JSON block.',
   ].join('\n'),
-  reporter: (req, dir) => `This requirement was built by the ALDC factory runner (tools/factory/factory.js), not by the Conductor: attribute each step to the runner and the crew role that ran it, as factory-run.json records. Write the final report ${path.join(dir, `${req}-complete.md`)} for requirement ${req} from the plan-complete template, consolidating every tickets/T-NN.result.md, factory-run.json, the review files, traceability.md and ${req}-validation.json in ${dir}. Under Requirement coverage, give one row per REQ with the traceability verdict and the validation verdict; list every partial, not covered and manual only point under Not verified with its missing part. Fill Verification, Not verified, Decisions taken without a human and Open risks from evidence only; write not-run with its reason for anything that was not executed.`,
+  reporter: (req, dir, sign = []) => `This requirement was built by the ALDC factory runner (tools/factory/factory.js), not by the Conductor: attribute each step to the runner and the crew role that ran it, as factory-run.json records. Write the final report ${path.join(dir, `${req}-complete.md`)} for requirement ${req} from the plan-complete template, consolidating every tickets/T-NN.result.md, factory-run.json, the review files, traceability.md and ${req}-validation.json in ${dir}. Under Requirement coverage, give one row per REQ with the traceability verdict and the validation verdict; list every partial, not covered and manual only point under Not verified with its missing part. Fill Verification, Not verified, Decisions taken without a human and Open risks from evidence only; write not-run with its reason for anything that was not executed.${sign.length ? ` Under Not verified, add a **Human sign-off** list with one line per item of factory-run.json's signoff (${sign.map((x) => x.domain).join(', ')}): the check, the objects and the cited criteria. The run is finished, not signed off, until a human does them.` : ''}`,
   retro: (req, dir, outcome) => [
     `Retrospective of the factory run of requirement ${req} (outcome: ${outcome}). Read ${path.join(dir, 'factory-run.json')} (the last run), blocked.md if present, the tickets/T-NN.result.md files and the review files in ${dir}.`,
     `Write ${path.join(dir, 'retro.md')} (replace it if it exists) with: what cost the most and why; retries, refusals and corrections with their cause; and concrete proposals to change rules, skills, crew.json or memory.md, each with the evidence that supports it.`,
@@ -383,8 +403,10 @@ async function runFactory(opts) {
       const spend = certifiedSpend(c.stdout);
       note('certified', { result: c.ok ? 'certified' : 'not-certified', cost: spend.usd, ...(spend.verdict ? { verdict: spend.verdict } : {}) });
     } else note('certified', { result: 'not-run', reason: 'no certified command for this host' });
+    // 5e. Human sign-off (6.0.4): S3 risk domains with no test run, recorded before the report.
+    run.signoff = signoff(dir, req, run.steps); save();
     // 6. Final report, written by a role from the files.
-    if (!fs.existsSync(path.join(dir, `${req}-complete.md`))) await step('reporter', { prompt: P.reporter(req, dir) });
+    if (!fs.existsSync(path.join(dir, `${req}-complete.md`))) await step('reporter', { prompt: P.reporter(req, dir, run.signoff) });
     if (!fs.existsSync(path.join(dir, `${req}-complete.md`))) throw new Blocked('the reporter wrote no final report');
     run.outcome = 'finished'; save();
     await retro();
@@ -418,10 +440,10 @@ async function main(argv) {
   if (hours) caps.hours = +hours;
   try {
     const run = await runFactory({ project, req, host, crew: crewFile ? JSON.parse(fs.readFileSync(crewFile, 'utf8')) : undefined, caps, parallel, verify, test, certified, request });
-    console.log(JSON.stringify({ outcome: run.outcome, reason: run.reason, cost: run.cost, seconds: run.seconds, steps: run.steps.length }));
+    console.log(JSON.stringify({ outcome: run.outcome, reason: run.reason, cost: run.cost, seconds: run.seconds, steps: run.steps.length, ...(run.signoff?.length ? { signoff: run.signoff.map((x) => `${x.domain}: ${x.check} (${x.objects.join(', ') || 'objects not named'})`) } : {}) }));
     return run.outcome === 'finished' ? 0 : 1;
   } catch (e) { console.error(`factory: ${e.message}`); return 3; }
 }
 
 if (require.main === module) main(process.argv).then((code) => { process.exitCode = code; });
-module.exports = { firstError, nativePaths, certifiedSpend, runFactory, sharedEntries, reviewReport, validationReport, gating, Blocked, main };
+module.exports = { signoff, firstError, nativePaths, certifiedSpend, runFactory, sharedEntries, reviewReport, validationReport, gating, Blocked, main };
