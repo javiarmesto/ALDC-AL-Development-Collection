@@ -115,7 +115,7 @@ PR body. `/al-pr-prepare` adds it to the PR's links section when the ticket numb
 
 Only `createTicketNote` with `private: true`. The note is visible to DSC agents, not to the
 customer. **Never `replyTicket`**: it e-mails the customer, and talking to the customer is the
-support colleague's job.
+support colleague's job. Write the note text with `skill-communications`.
 
 Procedure, every time:
 
