@@ -793,3 +793,11 @@ test('6.0.4: one BCQuality selection file per stage; the spec never overwrites t
     assert.match(text, /Architect \(stage `design`\): `<req>\.bcq-selection\.json`/);
   }
 });
+
+test('6.0.4: the architect cannot declare missing symbols without citing the search', () => {
+  const arch = fs.readFileSync(path.join(PLUGIN, 'agents', 'al-architect.md'), 'utf8');
+  assert.match(arch, /\*\*No "no symbols" without the search\.\*\*/);
+  assert.match(arch, /`Glob` `\*\*\/\.alpackages\/\*\.app`/);
+  assert.match(arch, /`Symbols: <glob or tool call> → <result>`/);
+  assert.match(arch, /A limitation without that line is not a finding/);
+});
