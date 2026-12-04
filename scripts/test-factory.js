@@ -373,3 +373,18 @@ test('6.0.3: Git Bash paths in commands are rewritten for cmd.exe on Windows onl
   assert.strictEqual(F.firstError("node:internal\n  throw err;\nError: Cannot find module 'C:\\c\\Users'\n"), "Error: Cannot find module 'C:\\c\\Users'");
   assert.strictEqual(F.firstError('\n  only line \n'), 'only line');
 });
+
+test('6.0.4: a Validation-Report whose title sits inside the JSON block is read, and the run finishes', async () => {
+  const rows = [{ req: 'REQ-01', verdict: 'covered' }];
+  const inside = `Checked.\n\n\`\`\`json\n### Validation-Report (JSON)\n${JSON.stringify({ requirements: rows, summary: {} }, null, 2)}\n\`\`\`\n`;
+  assert.deepStrictEqual(F.validationReport(inside).requirements, rows);
+  assert.deepStrictEqual(F.validationReport(VALIDATION(rows)).requirements, rows);
+  assert.strictEqual(F.validationReport('```json\n{"requirements":[]}\n```'), null);   // untitled: not a report
+  assert.strictEqual(F.validationReport('### Validation-Report (JSON)\n```json\n{"summary":{}}\n```'), null);   // no requirements
+  assert.strictEqual(F.validationReport('### Validation-Report (JSON)\n```al\ncodeunit 1 X {}\n```\n```json\n{"requirements":[]}\n```').requirements.length, 0);
+  assert.strictEqual(F.reviewReport('```json\n### Review-Report (JSON)\n{"review":{"verdict":"APPROVED"},"findings":[]}\n```').review.verdict, 'APPROVED');
+  const { root } = project();
+  const { run } = await factory(root, script((c) => (c.role === 'validator' ? { text: inside } : null)));
+  assert.strictEqual(run.outcome, 'finished');
+  assert.strictEqual(run.steps.filter((s) => s.kind === 'validation').length, 1);
+});

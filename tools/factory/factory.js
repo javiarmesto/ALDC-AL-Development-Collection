@@ -33,18 +33,36 @@ function sharedEntries(text) {
     .map(([, file, line]) => ({ file: file.trim(), line: line.trim().replace(/^`|`$/g, '') }));
 }
 
+/** A titled JSON report block, parsed: the title above the fence, or (6.0.4) inside it as its first
+ * line, as one validator wrote it in the sales-commission run. `accept` checks the shape; null when
+ * no block passes. */
+function titledBlock(text, title, accept = () => true) {
+  const heading = new RegExp(`^\\s*#{1,6}\\s*${title}\\s*\\(JSON\\)\\s*$`, 'i');
+  const lines = String(text || '').split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^\s*```/.test(lines[i])) continue;
+    const end = lines.findIndex((l, j) => j > i && /^\s*```\s*$/.test(l));
+    if (end === -1) break;
+    let body = lines.slice(i + 1, end);
+    const inside = body.findIndex((l) => l.trim());
+    const titledInside = inside !== -1 && heading.test(body[inside]);
+    if (titledInside) body = body.slice(inside + 1);
+    if (titledInside || lines.slice(0, i).some((l) => heading.test(l))) {
+      try { const v = JSON.parse(body.join('\n')); if (accept(v)) return v; } catch { /* next block */ }
+    }
+    i = end;
+  }
+  return null;
+}
+
 /** The Review-Report JSON block of a reviewer's answer, parsed; null when absent or invalid. */
 function reviewReport(text) {
-  const m = String(text || '').match(/###\s*Review-Report \(JSON\)[\s\S]*?```(?:json)?\s*\n([\s\S]*?)```/i);
-  if (!m) return null;
-  try { return JSON.parse(m[1]); } catch { return null; }
+  return titledBlock(text, 'Review-Report');
 }
 
 /** The Validation-Report JSON block of a validator's answer, parsed; null when absent or invalid. */
 function validationReport(text) {
-  const m = String(text || '').match(/###\s*Validation-Report \(JSON\)[\s\S]*?```(?:json)?\s*\n([\s\S]*?)```/i);
-  if (!m) return null;
-  try { const v = JSON.parse(m[1]); return Array.isArray(v.requirements) ? v : null; } catch { return null; }
+  return titledBlock(text, 'Validation-Report', (v) => Array.isArray(v?.requirements));
 }
 
 /** Gating findings by the review contract's predicate: blocker or major, actionable. */
