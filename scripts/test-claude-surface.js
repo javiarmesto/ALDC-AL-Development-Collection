@@ -773,3 +773,12 @@ test('6.0.4: the spec lists material decisions and checks the S1 gate before it 
     assert.match(fs.readFileSync(t, 'utf8'), /\| ID \| Decision \| Mode \| Default \| Status \|/);
   assert.match(fs.readFileSync(path.join(PLUGIN, 'tools', 'factory', 'factory.js'), 'utf8'), /TR\.gate\(project, req\)/);
 });
+
+test('6.0.4: the spec records its own gate in decisions.md, in both modes', () => {
+  const spec = fs.readFileSync(path.join(PLUGIN, 'agents', 'al-spec-agent.md'), 'utf8');
+  assert.match(spec, /\*\*Record the spec gate yourself\.\*\* The gate is yours, not the caller's/);
+  assert.match(spec, /- SPEC gate <req> \[<SPEC-ID>\] \(<date>\): pre-approved/);
+  assert.match(spec, /blocked by <IDs>; spec stays Draft/);
+  assert.match(spec, /approved by <who>/);
+  assert.match(spec, /your spec-gate line in `decisions\.md`/, 'the write scope allows it');
+});

@@ -460,3 +460,13 @@ test('6.0.4: an open hitl decision without a default stops the spec gate and the
   // A spec without the table (pre-6.0.4) is not gated.
   assert.strictEqual(TR.gate(project().root, 'demo').gated, false);
 });
+
+test('6.0.4: a SPEC gate line in decisions.md names a blocking decision without taking it', () => {
+  const TR = require('../tools/tickets/trace');
+  const { root, dir } = project();
+  fs.writeFileSync(path.join(dir, 'demo.spec.md'), '| ID | Decision | Mode | Default | Status |\n|---|---|---|---|---|\n| DEC-01 | Field clash | hitl | - | open |\n');
+  fs.writeFileSync(path.join(dir, 'decisions.md'), '# Decisions: demo\n\n- SPEC gate demo [SPEC-01] (2026-12-04): blocked by DEC-01; spec stays Draft\n');
+  assert.deepStrictEqual(TR.gate(root, 'demo').blocking.map((r) => r.id), ['DEC-01']);
+  fs.appendFileSync(path.join(dir, 'decisions.md'), '- DEC-01: B, own field (human)\n- SPEC gate demo [SPEC-01] (2026-12-04): approved by Javi\n');
+  assert.strictEqual(TR.gate(root, 'demo').ok, true);
+});

@@ -63,7 +63,8 @@ function gate(project, req) {
   const dir = path.join(plansRoot(project), req);
   const rows = decisions(read(path.join(dir, `${req}.spec.md`)));
   if (!rows.length) return { ok: true, gated: false, blocking: [], defaulted: [], note: `${req}.spec.md has no Material decisions table: the spec gate is not checked` };
-  const recorded = read(path.join(dir, 'decisions.md')) || '';
+  // A "SPEC gate" line names decisions (blocked by DEC-01) without taking them.
+  const recorded = (read(path.join(dir, 'decisions.md')) || '').split(/\r?\n/).filter((l) => !/\bSPEC gate\b/i.test(l)).join('\n');
   const open = rows.filter((r) => !CLOSED.test(r.status) && !new RegExp(`\\b${r.id}\\b`).test(recorded));
   const blocking = open.filter((r) => r.mode === 'hitl' && NO_DEFAULT.test(r.def));
   const defaulted = open.filter((r) => !blocking.includes(r) && !NO_DEFAULT.test(r.def));

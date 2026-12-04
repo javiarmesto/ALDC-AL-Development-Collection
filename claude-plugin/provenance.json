@@ -120,7 +120,7 @@
     "agents/al-knowledge-consultant.md": "f1cec1a723eab6940b967ebb460b0c6d68d2bb0dd4704e5b337826ccd8c52a60",
     "agents/al-researcher.md": "696784914f383ff03e0547d0190e24d3163c0036c1d37c2554f4d0b00816931b",
     "agents/al-reviewer.md": "80327b7fceabf4a61f5a80666e7baa189cd7b1c31b7b3f49c95d37fd02cd413e",
-    "agents/al-spec-agent.md": "e3c6355caf468e9c26bd5e84cbc10c6e895bc9d8d607bff92c9c5e34f0d452b3",
+    "agents/al-spec-agent.md": "8a8ff10d5c2d18ba9342e0d8b9742ab6878df8e060621d37d4b935d89bf09fcf",
     "agents/al-triage.md": "094bc94356c1cd1f34a11cb901c30b59765155872736e04cc08f40e7f5168182",
     "aldc.yaml": "0068d5bd1e14084b6bdc96bba83699bcbe7e15a70e409bb81da62847eebb5378",
     "docs/claude-al-tooling.md": "b487fd13f8313c3c70ed5e0fbcb14518608dd6c6befe8182e3472b3c351bfc7d",
@@ -224,6 +224,6 @@
     "tools/tickets/integrate.js": "deda203e83e01893e68c9582bf112f5f4d0da2f67c1908924ac0bf578d9a028e",
     "tools/tickets/lib.js": "82c532b6f3f725fa28d8d1b252750aea940ea3c37b5821edf8b132df51f316a8",
     "tools/tickets/tickets.js": "85f69421458d649ce93a2ebb07f86fbd137bddd5c7b0c8795ab0b45a5bb77df8",
-    "tools/tickets/trace.js": "552ce4658a4512e7a83b31f391252f5641d219a257ef962e4587211abfe6f8e1"
+    "tools/tickets/trace.js": "490a1c767b1cfb959d9f72eae5a44ababbbbafc63b8c0b783c6f129f9d526976"
   }
 }

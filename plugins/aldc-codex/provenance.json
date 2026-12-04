@@ -114,7 +114,7 @@
     "tools/tickets/integrate.js": "deda203e83e01893e68c9582bf112f5f4d0da2f67c1908924ac0bf578d9a028e",
     "tools/tickets/lib.js": "82c532b6f3f725fa28d8d1b252750aea940ea3c37b5821edf8b132df51f316a8",
     "tools/tickets/tickets.js": "85f69421458d649ce93a2ebb07f86fbd137bddd5c7b0c8795ab0b45a5bb77df8",
-    "tools/tickets/trace.js": "552ce4658a4512e7a83b31f391252f5641d219a257ef962e4587211abfe6f8e1"
+    "tools/tickets/trace.js": "490a1c767b1cfb959d9f72eae5a44ababbbbafc63b8c0b783c6f129f9d526976"
   },
   "outputs": {
     ".codex-plugin/plugin.json": "3123d8655ba3878942f26d3a39169487f8cea70a76cf20b7d8bd3daf5ecdf80b",
@@ -248,7 +248,7 @@
     "skills/aldc/scripts/tickets/integrate.js": "deda203e83e01893e68c9582bf112f5f4d0da2f67c1908924ac0bf578d9a028e",
     "skills/aldc/scripts/tickets/lib.js": "82c532b6f3f725fa28d8d1b252750aea940ea3c37b5821edf8b132df51f316a8",
     "skills/aldc/scripts/tickets/tickets.js": "85f69421458d649ce93a2ebb07f86fbd137bddd5c7b0c8795ab0b45a5bb77df8",
-    "skills/aldc/scripts/tickets/trace.js": "552ce4658a4512e7a83b31f391252f5641d219a257ef962e4587211abfe6f8e1",
+    "skills/aldc/scripts/tickets/trace.js": "490a1c767b1cfb959d9f72eae5a44ababbbbafc63b8c0b783c6f129f9d526976",
     "surface.json": "31833b78cc32654fe53a34f0281cd6d2e534aed0029217ce31ff7f22b17aede8",
     "templates/memory-template.md": "5111889cdc8b0ddc6921cf1f7229f0b3b15085f94fa7c8d512b5a84d2c6c47f4"
   }
