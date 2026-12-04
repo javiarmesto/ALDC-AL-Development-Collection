@@ -365,8 +365,9 @@ test('6.0.3: a wave that stays red is kept as a wip commit marked red, with the 
 });
 
 test('6.0.3: Git Bash paths in commands are rewritten for cmd.exe on Windows only', () => {
-  assert.strictEqual(F.nativePaths('node "/c/Users/me/al-verify.js" --l1', 'win32'), 'node "C:/Users/me/al-verify.js" --l1');
-  assert.strictEqual(F.nativePaths('node /d/x.js --out=/e/o', 'win32'), 'node D:/x.js --out=E:/o');
+  const all = () => true;   // 6.0.4: a rewrite needs X:/<first segment> to exist; here it does
+  assert.strictEqual(F.nativePaths('node "/c/Users/me/al-verify.js" --l1', 'win32', all), 'node "C:/Users/me/al-verify.js" --l1');
+  assert.strictEqual(F.nativePaths('node /d/x.js --out=/e/o', 'win32', all), 'node D:/x.js --out=E:/o');
   assert.strictEqual(F.nativePaths('node "/c/Users/me/al-verify.js"', 'linux'), 'node "/c/Users/me/al-verify.js"');
   assert.strictEqual(F.nativePaths('node C:/a.js --l1', 'win32'), 'node C:/a.js --l1');
   assert.strictEqual(F.nativePaths(undefined, 'win32'), undefined);
@@ -396,4 +397,13 @@ test('6.0.4: the first error line comes from the whole output, not the 6,000-cha
   const { run } = await factory(root, script(), { verify: `node "${check}"`, crew });
   const v = run.steps.find((s) => s.kind === 'verify');
   assert.match(v.error, /error AL0118/);
+});
+
+test('6.0.4: Git Bash paths are rewritten only when X:/<first segment> exists', () => {
+  const seen = [];
+  const exists = (p) => { seen.push(p); return p === 'C:/Users'; };
+  assert.strictEqual(F.nativePaths('node "/c/Users/me/al-verify.js" --request-target "/v/health" --x=/c/nope/y', 'win32', exists),
+    'node "C:/Users/me/al-verify.js" --request-target "/v/health" --x=/c/nope/y');
+  assert.deepStrictEqual(seen, ['C:/Users', 'V:/health', 'C:/nope']);
+  assert.strictEqual(F.nativePaths('curl /v/ --x', 'win32', () => true), 'curl /v/ --x');   // no segment: nothing to check
 });

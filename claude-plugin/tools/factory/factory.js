@@ -78,10 +78,13 @@ function firstError(output) {
 }
 
 /** On Windows the commands run in cmd.exe: a Git Bash path (/c/Users/...) there resolves to C:\c\Users\...
- * Rewrite /x/... at the start of a token to X:/...; elsewhere the command is returned unchanged. */
-function nativePaths(command, platform = process.platform) {
+ * Rewrite /x/... at the start of a token to X:/...; elsewhere the command is returned unchanged.
+ * 6.0.4: only when X:/<first segment> exists, so an argument such as --request-target "/v/health"
+ * is left alone. */
+function nativePaths(command, platform = process.platform, exists = fs.existsSync) {
   if (!command || platform !== 'win32') return command;
-  return command.replace(/(^|[\s"'=])\/([a-zA-Z])\//g, (_, pre, drive) => `${pre}${drive.toUpperCase()}:/`);
+  return command.replace(/(^|[\s"'=])\/([a-zA-Z])\/([^\s"'/]*)/g, (all, pre, drive, segment) =>
+    (segment && exists(`${drive.toUpperCase()}:/${segment}`) ? `${pre}${drive.toUpperCase()}:/${segment}` : all));
 }
 
 // ── Prompts (host-neutral: the agent's own contract does the rest) ────────────────────
