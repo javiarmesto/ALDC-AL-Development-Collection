@@ -782,3 +782,14 @@ test('6.0.4: the spec records its own gate in decisions.md, in both modes', () =
   assert.match(spec, /approved by <who>/);
   assert.match(spec, /your spec-gate line in `decisions\.md`/, 'the write scope allows it');
 });
+
+test('6.0.4: one BCQuality selection file per stage; the spec never overwrites the architect\'s', () => {
+  const spec = fs.readFileSync(path.join(PLUGIN, 'agents', 'al-spec-agent.md'), 'utf8');
+  assert.match(spec, /`\{req_name\}\.spec\.bcq-selection\.json` \(stage `spec`\)\. Never write or overwrite the\s+architect's `\{req_name\}\.bcq-selection\.json`/);
+  assert.match(fs.readFileSync(path.join(PLUGIN, 'agents', 'al-architect.md'), 'utf8'), /`\{req_name\}\.bcq-selection\.json`,\s+stage `design`/);
+  for (const g of [path.join(PLUGIN, 'docs', 'templates', 'bcquality-design-guidance.md'), path.resolve(__dirname, '..', 'docs', 'templates', 'bcquality-design-guidance.md')]) {
+    const text = fs.readFileSync(g, 'utf8');
+    assert.match(text, /Spec \(stage `spec`\): `<req>\.spec\.bcq-selection\.json`/);
+    assert.match(text, /Architect \(stage `design`\): `<req>\.bcq-selection\.json`/);
+  }
+});

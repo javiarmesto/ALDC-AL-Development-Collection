@@ -185,7 +185,9 @@ and required downstream compiler/runtime/review checks in the same `.spec.md`.
 Under section 11, add the table **Review criteria (BCQuality)**: one row per
 object → cited `path` → what the reviewer will check → layer. Write the same rows to
 `{req_name}.bcq-criteria.json` (`[{object, path, layer, domain, check, applicability,
-unknown, source}]`), and the spec-stage selection file the guidance defines.
+unknown, source}]`), and the spec-stage selection file the guidance defines:
+`{req_name}.spec.bcq-selection.json` (stage `spec`). Never write or overwrite the
+architect's `{req_name}.bcq-selection.json`; it stays the design-stage record.
 `applicability` and `unknown` come from the reference that supports the row
 (`applicable` | `conditional` with the unknown dimensions, e.g. `["bc-version"]`); a
 conditional row keeps that condition visible in the table. `source` is

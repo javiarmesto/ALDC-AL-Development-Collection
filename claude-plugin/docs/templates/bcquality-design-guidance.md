@@ -153,11 +153,17 @@ execution is authorized by knowledge consultation.
 
 ## What to write
 
-`<plans.root>/<req>/<req>.bcq-selection.json`, by the role itself. `<plans.root>` is
-the folder the current installation's `aldc.yaml → plans.root` declares — the same
-one the role uses for its requirement documents. Preserve the architect's
-selection/constraints as inputs when authoring the spec; record the current stage
-and any additional consultations honestly.
+One file per stage, by the role itself, under `<plans.root>/<req>/`:
+
+- Architect (stage `design`): `<req>.bcq-selection.json`.
+- Spec (stage `spec`): `<req>.spec.bcq-selection.json`. Never overwrite the
+  architect's file: it stays the design-stage record the spec started from.
+
+`<plans.root>` is the folder the current installation's `aldc.yaml → plans.root`
+declares — the same one the role uses for its requirement documents. Read the
+architect's selection/constraints as inputs when authoring the spec; record the
+current stage and any additional consultations honestly. Readers downstream take
+the spec-stage file when it exists, else the design-stage one.
 
 Illustrative shape (replace placeholders with actual observations):
 
