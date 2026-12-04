@@ -52,6 +52,16 @@
               "${CLAUDE_PLUGIN_ROOT}/tools/wait-guard/posttooluse_hook.sh"
             ],
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "cmd",
+            "args": [
+              "/c",
+              "${CLAUDE_PLUGIN_ROOT}/tools/environment/run-bash.cmd",
+              "${CLAUDE_PLUGIN_ROOT}/tools/al-go-guard/startup_failure_hint.sh"
+            ],
+            "timeout": 10
           }
         ]
       },
