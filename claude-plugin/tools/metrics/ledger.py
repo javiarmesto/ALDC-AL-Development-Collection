@@ -22,7 +22,10 @@ rewrites one of those lines:
   machine): a catch in a later session, latency up to the editing time.
 
 A human prompt is classified on this machine only, into `correction` (it says something is
-wrong, missing or different) or `request`; its text never leaves the machine. The ledger itself
+wrong, missing or different, and the AI has already written AL lines in that work session) or
+`request`; its text never leaves the machine. A same-session catch is of kind `correction` when
+any correction came after the line was written, so a "yes" to the agent's proposed fix does not
+hide the complaint before it. The ledger itself
 (line hashes, file paths) stays in the plugin data folder. Events carry counts, enums, latencies
 and the salted project hash only:
 
@@ -33,9 +36,12 @@ and the salted project hash only:
   lines, whether a night (a gap of 8 hours or more) passed between the line and the catch.
 
 - AldcChurn, per transcript, 7, 30 and 90 days after it ended: of the AI lines it left behind,
-  how many were committed as written (any branch), changed before any commit (a person, or a
-  later session, rewrote them first), never committed, and changed again on the default branch
-  after the session (and by a fix commit). Git history only, as of the last fetch on this PC.
+  how many were committed as written (any branch; of those, how many reached the default branch
+  and how many are on a branch only, not merged yet), changed before any commit (a person, or a
+  later session, rewrote them first), never committed (of those, how many are still in the file
+  on disk, waiting for a commit), and changed again on the default branch after the session
+  (and by a fix commit). Git history as of the last fetch on this PC; the file check is at scan
+  time, so a later horizon can show a line that waited and was then committed or merged.
 
 At SessionEnd (`record_handoff`, from session_end.py) the session's handoff is measured on the
 AI's own lines: al-lint findings with their BCQuality rule and forbidden comments; it rides on
@@ -69,8 +75,8 @@ TRIVIAL = {"begin", "end", "end;", "{", "}", "(", ")", ";", "var", "else", "then
 RE_CORRECTION = re.compile(
     r"\b(non\s+(funziona|va|e'|è|torna|compila|viene|deve|serve|corrisponde)|sbagliat|errat|"
     r"errore|manca|mancano|invece|dovrebbe|dovrebbero|non\s+era|non\s+volevo|correggi|"
-    r"sistema|rifai|togli|rimuovi|bug|wrong|instead|should(n't| not)?|doesn't|does not|"
-    r"didn't|not what|missing|broken|fix|revert|undo|incorrect|not working|still)\b", re.I)
+    r"rifai|togli|rimuovi|bug|wrong|instead|shouldn't|should not|doesn't|does not|"
+    r"didn't|not what|missing|broken|fix|revert|undo|incorrect|not working)\b", re.I)
 RE_SKIP_PROMPT = re.compile(r"^\s*(<|\[Request interrupted|Caveat:|This session is being continued)")
 REJECT_TEXT = "doesn't want to proceed"
 
@@ -329,16 +335,19 @@ def analyze(transcript: str, prior: dict | None = None) -> dict:
     seg_data = [{"start": a, "end": b, "humanTurns": 0, "corrections": 0, "writers": {},
                  "selfFixLines": 0, "rejects": 0, "catches": [], "files": set(), "testLines": 0} for a, b in segs]
     last_prompt: tuple[float, str] | None = None
+    last_correction: float | None = None
     open_catch: dict[tuple, dict] = {}
     for e in events:
         t = e[0]
         si = _seg_index(segs, t)
         sd = seg_data[si]
         if e[1] == "prompt":
-            last_prompt = (t, e[2])
+            kind = e[2] if e[2] != "correction" or sd["writers"] else "request"
+            last_prompt = (t, kind)
             sd["humanTurns"] += 1
-            if e[2] == "correction":
+            if kind == "correction":
                 sd["corrections"] += 1
+                last_correction = t
             continue
         if e[1] == "reject":
             sd["rejects"] += 1
@@ -376,8 +385,9 @@ def analyze(transcript: str, prior: dict | None = None) -> dict:
                 ck = ("prompt", last_prompt[0])
                 c = open_catch.get(ck)
                 if not c:
+                    kind = "correction" if last_correction and last_correction > w_ts else last_prompt[1]
                     c = {"where": "same-session", "ts": last_prompt[0], "first": w_ts, "lines": 0,
-                         "kind": last_prompt[1], "writer": w_writer, "fixer": writer, "seg": si}
+                         "kind": kind, "writer": w_writer, "fixer": writer, "seg": si}
                     open_catch[ck] = c
                     sd["catches"].append(c)
                 c["lines"] += 1
@@ -486,20 +496,33 @@ def repo_history(repo: str, since: float) -> list[tuple]:
 CHURN_HORIZONS = (7, 30, 90)
 
 
+def file_hashes(path: str) -> set[str]:
+    """Line hashes of a file as it is on disk now, or an empty set if it cannot be read."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return set(hashes(fh.read()))
+    except OSError:
+        return set()
+
+
 def churn(rec: dict, histories: dict, horizon_days: int) -> dict:
     """What happened in git to the AI lines this session left behind, `horizon_days` after it
-    ended: committed as written on any branch (adopted), changed before any commit, still
-    uncommitted, and changed again on the default branch after the session ended (by a fix
-    commit or not; changes during the session are its own iterations, counted elsewhere)."""
+    ended: committed as written on any branch (adopted; split into on the default branch and on
+    a branch only, not merged yet), changed before any commit, never committed (split off: still
+    in the file on disk at scan time, waiting for a commit), and changed again on the default
+    branch after the session ended (by a fix commit or not; changes during the session are its
+    own iterations, counted elsewhere)."""
     end = max((s["end"] for s in rec.get("segments") or []), default=0.0)
     limit = end + horizon_days * 86400
-    m = {"horizonDays": horizon_days, "aiLines": 0, "adopted": 0, "changedBeforeCommit": 0,
-         "notCommitted": 0, "changedAfterCommit": 0, "changedByFix": 0, "aiTestLines": 0}
+    m = {"horizonDays": horizon_days, "aiLines": 0, "adopted": 0, "adoptedOnDefault": 0,
+         "adoptedBranchOnly": 0, "changedBeforeCommit": 0, "notCommitted": 0,
+         "uncommittedInFile": 0, "changedAfterCommit": 0, "changedByFix": 0, "aiTestLines": 0}
     days: list[float] = []
     for repo, files in (rec.get("lines") or {}).items():
         hist = histories.get(repo) or []
         for rel, hs in files.items():
             touched = [c for c in hist if rel in c[2] and c[0] <= limit]
+            on_disk = file_hashes(os.path.join(repo, rel))
             for h, (ts, _writer) in hs.items():
                 m["aiLines"] += 1
                 if is_test_file(rel):
@@ -510,8 +533,14 @@ def churn(rec: dict, histories: dict, horizon_days: int) -> dict:
                         m["changedBeforeCommit"] += 1
                     else:
                         m["notCommitted"] += 1
+                        if h in on_disk:
+                            m["uncommittedInFile"] += 1
                     continue
                 m["adopted"] += 1
+                if any(c[3] and c[0] >= ts - 3600 and h in c[2][rel][0] for c in touched):
+                    m["adoptedOnDefault"] += 1
+                else:
+                    m["adoptedBranchOnly"] += 1
                 gone = next((c for c in touched if c[3] and c[0] > max(adopt[0], end)
                              and h in c[2][rel][1] and h not in c[2][rel][0]), None)
                 if gone:
@@ -836,11 +865,23 @@ def _self_test_git(tdir: str, base: float) -> list[tuple[str, bool]]:
     commit(base + 3600, "feat: totale", "\n".join(head + ["LineA := 1;", "LineB := 22;", "LineC := 3;", "}", ""]))
     commit(base + 5 * day, "fix: totale sbagliato",
            "\n".join(head + ["LineA := 1;", "LineB := 22;", "LineC := 4;", "}", ""]))
+    subprocess.run(["git", "-C", repo, "checkout", "-q", "-b", "feature"], capture_output=True)
+    stamp = f"@{int(base + 2 * day)} +0000"
+    with open(os.path.join(repo, "src", "W.al"), "w", encoding="utf-8") as fh:
+        fh.write("\n".join(["codeunit 50102 W", "{", "LineE := 5;", "}", ""]))
+    e = dict(env, GIT_AUTHOR_DATE=stamp, GIT_COMMITTER_DATE=stamp)
+    subprocess.run(["git", "-C", repo, "add", "-A"], env=e, capture_output=True)
+    subprocess.run(["git", "-C", repo, "commit", "-q", "-m", "feat: on a branch"], env=e, capture_output=True)
+    subprocess.run(["git", "-C", repo, "checkout", "-q", "main"], capture_output=True)
+    with open(os.path.join(repo, "src", "Z.al"), "w", encoding="utf-8") as fh:
+        fh.write("\n".join(["codeunit 50103 Z", "{", "LineD := 9;", "}", ""]))
     rel = "src/X.al"
     ai = {line_hash(x): [base + 60, "al-developer"] for x in ("LineA := 1;", "LineB := 2;", "LineC := 3;")}
-    never = {line_hash("LineD := 9;"): [base + 60, "al-developer"]}
-    rec = {"segments": [{"start": base, "end": base + 120, "writers": {"al-developer": 4}}],
-           "lines": {os.path.normcase(repo): {rel: ai, "src/Z.al": never}}}
+    never = {line_hash("LineD := 9;"): [base + 60, "al-developer"],
+             line_hash("LineF := 8;"): [base + 60, "al-developer"]}
+    branch = {line_hash("LineE := 5;"): [base + 60, "al-developer"]}
+    rec = {"segments": [{"start": base, "end": base + 120, "writers": {"al-developer": 6}}],
+           "lines": {os.path.normcase(repo): {rel: ai, "src/Z.al": never, "src/W.al": branch}}}
     hist = {os.path.normcase(repo): repo_history(repo, base - day)}
     c7 = churn(rec, hist, 7)
     c1 = churn(rec, hist, 1)
@@ -859,10 +900,13 @@ def _self_test_git(tdir: str, base: float) -> list[tuple[str, bool]]:
                              "message": {"content": [{"type": "tool_result", "tool_use_id": "w1", "content": "ok"}]}}) + "\n")
     hand = handoff(tr)["handoff"]
     return [
-        ("git history read from the default branch", len(hist[os.path.normcase(repo)]) == 2),
-        ("lines that reached the branch are adopted", c7["adopted"] == 2),
+        ("git history read from every branch", len(hist[os.path.normcase(repo)]) == 3),
+        ("lines committed as written are adopted", c7["adopted"] == 3),
+        ("adopted split into default branch and branch only",
+         c7["adoptedOnDefault"] == 2 and c7["adoptedBranchOnly"] == 1),
         ("a line changed by hand before the commit", c7["changedBeforeCommit"] == 1),
-        ("a line never committed", c7["notCommitted"] == 1),
+        ("lines never committed", c7["notCommitted"] == 2),
+        ("an uncommitted line still in the file on disk", c7["uncommittedInFile"] == 1),
         ("changed after the commit by a fix", c7["changedAfterCommit"] == 1 and c7["changedByFix"] == 1),
         ("days from commit to change", abs(c7.get("medianDaysToChange", 0) - 5.0) < 0.1),
         ("horizon cuts later changes", c1["changedAfterCommit"] == 0),
@@ -970,7 +1014,27 @@ def self_test() -> int:
          == (os.path.normcase(repo), "src/X.al")),
         ("trivial lines not hashed", line_hash("  end;  ") == "" and line_hash("begin") == ""),
         ("prompt kind", prompt_kind("non funziona il totale") == "correction"
-         and prompt_kind("aggiungi un campo") == "request"),
+         and prompt_kind("aggiungi un campo") == "request"
+         and prompt_kind("should we install just the engine?") == "request"),
+    ]
+    rows.clear()
+    b3 = base + 30 * day
+    al3 = al.replace("Thing", "Fee")
+    prompt(b3, "small thing to fix: add the fee")
+    tool(b3 + 60, "Write", {"file_path": al3, "content": "FeeA := 1;\nFeeB := 2;"})
+    prompt(b3 + 600, "the fee is wrong, it is not 1")
+    prompt(b3 + 700, "yes")
+    tool(b3 + 760, "Edit", {"file_path": al3, "old_string": "FeeA := 1;", "new_string": "FeeA := 3;"})
+    t3 = os.path.join(tdir, "33333333-3333-4333-8333-333333333333.jsonl")
+    with open(t3, "w", encoding="utf-8") as fh:
+        for r in rows:
+            fh.write(json.dumps(r) + "\n")
+    s3 = analyze(t3)["segments"][0]
+    c3 = s3["catches"][0] if s3["catches"] else {}
+    checks += [
+        ("a request before the AI wrote anything is not a correction",
+         s3["humanTurns"] == 3 and s3["corrections"] == 1),
+        ("a yes after a correction keeps the catch a correction", c3.get("kind") == "correction"),
     ]
     checks += _self_test_git(tdir, base)
     ok = True

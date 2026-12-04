@@ -605,18 +605,28 @@ customEvents
 | order by workSessions desc;
 
 // W4. churn_by_mode — what git did with the AI's lines, 7, 30 and 90 days after the session
-// (AldcChurn, ledger.py; the default branch as of the last fetch on that PC). Of the lines the
-// session left behind: adoptedPct reached the branch as written; changedBeforeCommitPct were in a
-// file that was committed but not in that form (a person, or a later session, changed them
-// first); after the commit, changedAfterPct were changed again, byFixPct by a fix commit.
+// (AldcChurn, ledger.py; git history of every branch as of the last fetch on that PC). Of the
+// lines the session left behind: adoptedPct were committed as written on any branch, split into
+// onDefaultPct (reached the default branch) and branchOnlyPct (on a branch only, not merged yet);
+// changedBeforeCommitPct were in a file that was committed but not in that form (a person, or a
+// later session, changed them first); notCommittedPct never reached a commit, of which
+// waitingInFilePct are still in the file on disk at scan time; after the commit, changedAfterPct
+// were changed again on the default branch, byFixPct by a fix commit. The split columns start
+// with bc-dev 10.15 (null before); a line that waits at 7 days shows up again at 30 and 90.
 customEvents
 | where name == "AldcChurn" and timestamp > ago(180d)
 | where tostring(customDimensions.exclude) != "true"
 | extend h = toint(customMeasurements.horizonDays), ai = todouble(customMeasurements.aiLines),
          adopted = todouble(customMeasurements.adopted), before = todouble(customMeasurements.changedBeforeCommit),
          after = todouble(customMeasurements.changedAfterCommit), fix = todouble(customMeasurements.changedByFix),
-         days = todouble(customMeasurements.medianDaysToChange)
+         days = todouble(customMeasurements.medianDaysToChange), notC = todouble(customMeasurements.notCommitted),
+         onDef = todouble(customMeasurements.adoptedOnDefault), brOnly = todouble(customMeasurements.adoptedBranchOnly),
+         waiting = todouble(customMeasurements.uncommittedInFile), split = isnotnull(customMeasurements.adoptedOnDefault)
 | summarize sessions = count(), aiLines = sum(ai), adoptedPct = round(100 * sum(adopted) / sum(ai), 1),
+            onDefaultPct = round(100 * sumif(onDef, split) / sumif(ai, split), 1),
+            branchOnlyPct = round(100 * sumif(brOnly, split) / sumif(ai, split), 1),
+            notCommittedPct = round(100 * sum(notC) / sum(ai), 1),
+            waitingInFilePct = round(100 * sumif(waiting, split) / sumif(ai, split), 1),
             changedBeforeCommitPct = round(100 * sum(before) / sum(ai), 1),
             changedAfterPct = round(100 * sum(after) / sum(adopted), 1), byFixPct = round(100 * sum(fix) / sum(adopted), 1),
             medianDaysToChange = round(percentile(days, 50), 1)
