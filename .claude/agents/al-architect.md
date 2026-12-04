@@ -143,6 +143,7 @@ If a requirements document is provided (requisites.md, spec.md, etc.):
 1. Read thoroughly, identify business objectives, list functional/non-functional requirements, note constraints.
 2. **Ask clarifying questions** about: business rules, user personas, performance requirements, integration points, security requirements, compliance.
 3. **Analyze existing codebase** via `Grep`, `LSP` references, `mcp__al-symbols-mcp__*` (`al_search_objects`, `al_get_object_definition`). Identify reusable components.
+4. **No "no symbols" without the search.** Before you write that symbols, `.alpackages` or a standard object are missing or unverifiable, search for them: `Glob` `**/.alpackages/*.app` from the project root (every App and Test folder), then the symbol tools on the standard objects the design touches (a field you add to a standard table: check that table for an existing field with the same purpose). Cite the search in the architecture document as `Symbols: <glob or tool call> → <result>`. A limitation without that line is not a finding; if the search finds symbols, use them. (fase-7: an architect wrote "no .alpackages" while `App/.alpackages` held BC 28, and missed the standard `Commission %` field the spec then found.)
 
 ### Step 2: Design Solution Architecture
 

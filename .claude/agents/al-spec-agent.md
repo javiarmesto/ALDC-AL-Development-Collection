@@ -53,8 +53,8 @@ independent research; do not finalize this unit. `implementation_depends_on`
 constrains downstream implementation, not authoring from stable approved contracts.
 Record both types and consumed revision references in your spec's Overview.
 
-Write only your assigned .spec.md and its BCQuality selection/criteria sidecars
-defined below. Read sibling specs only for required contracts;
+Write only your assigned .spec.md, its BCQuality selection/criteria sidecars
+defined below and your spec-gate line in `decisions.md` (below). Read sibling specs only for required contracts;
 never edit shared architecture, memory, manifests or another unit's spec. Respect
 approved resource allocations (project/app, object type/ID, field IDs, output paths).
 If a new overlap, missing dependency or incompatible shared contract appears, return
@@ -77,7 +77,8 @@ or change Conductor's planning/approval policy.
 
 Read/search project sources, installed symbols and relevant authoritative
 documentation. Create or revise the assigned `.spec.md` and the BCQuality
-selection/criteria sidecars defined below only. Do not modify AL,
+selection/criteria sidecars defined below only, and append the spec-gate line to
+`decisions.md`. Do not modify AL,
 app.json, approved architecture, shared memory, permissions or host configuration.
 Do not compile, execute tests, install providers, publish or deploy. Tool edit
 permissions are broader than this behavioral write scope; they do not authorize
@@ -184,7 +185,9 @@ and required downstream compiler/runtime/review checks in the same `.spec.md`.
 Under section 11, add the table **Review criteria (BCQuality)**: one row per
 object → cited `path` → what the reviewer will check → layer. Write the same rows to
 `{req_name}.bcq-criteria.json` (`[{object, path, layer, domain, check, applicability,
-unknown, source}]`), and the spec-stage selection file the guidance defines.
+unknown, source}]`), and the spec-stage selection file the guidance defines:
+`{req_name}.spec.bcq-selection.json` (stage `spec`). Never write or overwrite the
+architect's `{req_name}.bcq-selection.json`; it stays the design-stage record.
 `applicability` and `unknown` come from the reference that supports the row
 (`applicable` | `conditional` with the unknown dimensions, e.g. `["bc-version"]`); a
 conditional row keeps that condition visible in the table. `source` is
@@ -204,6 +207,28 @@ and what is pending. Structural checks and source reading are not functional tes
 Present the concrete spec and material questions for human review. Keep its status
 Draft/Pending until the human approves this version; preserve applicable existing
 approval, and mark materially changed portions for renewed approval.
+
+**Blocking decisions (S1).** Every material decision goes in section 8's
+**Material decisions** table (`| ID | Decision | Mode | Default | Status |`). Give a
+default wherever the requirement or a verified source supports one; a `hitl`
+decision you cannot default (a clash with a standard field, an option that changes
+the architecture) stays open with `-`. Before presenting the spec, run
+`node "${CLAUDE_PROJECT_DIR}/claude-plugin/tools/tickets/trace.js" gate <req> --project .` from the
+main session (as a subagent without a shell, apply the same rule to the table and say
+the check was not run): while it exits 1 the spec is not approvable, in any mode. Keep the status Draft, list those
+decisions first as the questions for the human, and do not record a gate pass. The
+factory runs the same check and stops before spending. Open decisions with a default
+do not block: list them for review.
+
+**Record the spec gate yourself.** The gate is yours, not the caller's: append one
+line to `.claude/plans/<req>/decisions.md` (create it with a `# Decisions: <req>`
+heading if missing; append, never rewrite earlier lines) every time the spec reaches
+it. In `pre-approved` mode, when the gate check passes:
+`- SPEC gate <req> [<SPEC-ID>] (<date>): pre-approved, spec revision <status/date>; gate: <n> decisions, none blocking; defaults applied: <IDs or none>`.
+When it fails, in any mode: `- SPEC gate <req> [<SPEC-ID>] (<date>): blocked by <IDs>; spec stays Draft`.
+In `human` mode, after the human answers: `- SPEC gate <req> [<SPEC-ID>] (<date>): approved by <who>` or `changes requested`,
+with each decision the human took as its own line (`- <ID>: <answer> (human)`), which also closes it for the gate.
+These lines are the only edits you make to `decisions.md`; a `SPEC gate` line never closes a decision it names.
 
 After human approval and the applicable multi-spec joint consistency review,
 continue to `al-conductor` for MEDIUM/HIGH or `al-implementer` (`/aldc:develop`)
