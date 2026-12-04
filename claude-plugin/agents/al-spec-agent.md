@@ -205,6 +205,18 @@ Present the concrete spec and material questions for human review. Keep its stat
 Draft/Pending until the human approves this version; preserve applicable existing
 approval, and mark materially changed portions for renewed approval.
 
+**Blocking decisions (S1).** Every material decision goes in section 8's
+**Material decisions** table (`| ID | Decision | Mode | Default | Status |`). Give a
+default wherever the requirement or a verified source supports one; a `hitl`
+decision you cannot default (a clash with a standard field, an option that changes
+the architecture) stays open with `-`. Before presenting the spec, run
+`node "${CLAUDE_PLUGIN_ROOT}/tools/tickets/trace.js" gate <req> --project .` from the
+main session (as a subagent without a shell, apply the same rule to the table and say
+the check was not run): while it exits 1 the spec is not approvable, in any mode. Keep the status Draft, list those
+decisions first as the questions for the human, and do not record a gate pass. The
+factory runs the same check and stops before spending. Open decisions with a default
+do not block: list them for review.
+
 After human approval and the applicable multi-spec joint consistency review,
 continue to `al-conductor` for MEDIUM/HIGH or `al-implementer` (`/aldc:develop`)
 for LOW, carrying the spec/architecture paths and verification limits. A handoff

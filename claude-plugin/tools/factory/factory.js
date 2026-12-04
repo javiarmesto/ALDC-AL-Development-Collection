@@ -269,6 +269,10 @@ async function runFactory(opts) {
     if (!where.ok) throw new Blocked(where.reason);
     // An approved spec is the factory's input; everything before it stays human.
     if (!fs.existsSync(path.join(dir, `${req}.spec.md`))) throw new Blocked(`no approved spec: ${path.relative(project, path.join(dir, `${req}.spec.md`))}`);
+    // 6.0.4: an open hitl decision without a default is not a mode, it is a missing approval (S1).
+    const g = TR.gate(project, req);
+    note('spec-gate', g.gated ? { blocking: g.blocking.map((r) => r.id), defaulted: g.defaulted.map((r) => r.id) } : { result: 'not-gated', reason: g.note });
+    if (!g.ok) throw new Blocked(`the spec is not approvable: open hitl decision(s) without a default: ${g.blocking.map((r) => `${r.id} (${r.decision})`).join('; ')}. Record them in decisions.md or give them a default`);
     // 1. Research, persisted once.
     if (!fs.existsSync(path.join(dir, 'research.md'))) {
       const res = await step('researcher', { prompt: P.researcher(req, dir) });

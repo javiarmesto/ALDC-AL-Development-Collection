@@ -431,3 +431,32 @@ test('6.0.4: S3 risk domains with no test run leave a human sign-off list in fac
   assert.deepStrictEqual(r2.signoff, []);
   assert.doesNotMatch(c2.find((c) => c.role === 'reporter').prompt, /Human sign-off/);
 });
+
+test('6.0.4: an open hitl decision without a default stops the spec gate and the factory; a default does not', async () => {
+  const TR = require('../tools/tickets/trace');
+  const { root, dir } = project();
+  const table = (dec01) => `# Spec\n\n## 8. Verification and Open Questions\n\n### Material decisions\n\n| ID | Decision | Mode | Default | Status |\n|---|---|---|---|---|\n| DEC-01 | Reuse the standard Commission % field or add our own | hitl | ${dec01} | open |\n| Q-01 | Posting preview creates no entry | hitl | no entry in preview | open |\n| SD-01 | Date filter uses ToDate | afk | - | open |\n| SD-02 | Entry immutable | hitl | - | decided |\n`;
+  fs.writeFileSync(path.join(dir, 'demo.spec.md'), table('-'));
+  const g = TR.gate(root, 'demo');
+  assert.strictEqual(g.ok, false);
+  assert.deepStrictEqual(g.blocking.map((r) => r.id), ['DEC-01']);
+  assert.deepStrictEqual(g.defaulted.map((r) => r.id), ['Q-01']);
+  const cli = spawnSync(process.execPath, [path.join(__dirname, '..', 'tools', 'tickets', 'trace.js'), 'gate', 'demo', '--project', root], { encoding: 'utf8' });
+  assert.strictEqual(cli.status, 1);
+  assert.match(cli.stdout, /DEC-01/);
+  const blocked = await factory(root, script());
+  assert.strictEqual(blocked.run.outcome, 'blocked');
+  assert.match(blocked.run.reason, /not approvable.*DEC-01/);
+  assert.strictEqual(blocked.calls.length, 0);   // before any role spends money
+  // Recorded in decisions.md, the decision is taken; with a default, it would not block either.
+  fs.writeFileSync(path.join(dir, 'decisions.md'), '# Decisions\n\n- DEC-01: B, own field Commission Rate % (human, 2026-12-04)\n');
+  assert.strictEqual(TR.gate(root, 'demo').ok, true);
+  fs.rmSync(path.join(dir, 'decisions.md'));
+  fs.writeFileSync(path.join(dir, 'demo.spec.md'), table('B, own field'));
+  assert.strictEqual(TR.gate(root, 'demo').ok, true);
+  const { run } = await factory(root, script());
+  assert.strictEqual(run.outcome, 'finished', run.reason);
+  assert.deepStrictEqual(run.steps.find((s) => s.kind === 'spec-gate').defaulted, ['DEC-01', 'Q-01']);
+  // A spec without the table (pre-6.0.4) is not gated.
+  assert.strictEqual(TR.gate(project().root, 'demo').gated, false);
+});

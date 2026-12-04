@@ -12,6 +12,7 @@
 //
 //   node trace.js check <req> [--project .] [--json]   at the cut: every REQ has a criterion (exit 1 if not)
 //   node trace.js matrix <req> [--project .] [--json]  at the end: writes traceability.md, one verdict per REQ
+//   node trace.js gate <req> [--project .] [--json]    before approval (6.0.4): no open hitl decision without a default
 // A spec without a Requirement points table is not traceable: check reports it and passes (5.x specs).
 const fs = require('fs');
 const path = require('path');
@@ -30,6 +31,43 @@ function requirementPoints(specText) {
     out.push({ id: c[0].toUpperCase(), asked: c[1] || '', source: c[2] || '', acs: ids(c.slice(3).join(' '), 'AC') });
   }
   return out;
+}
+
+/** 6.0.4: rows of the spec's Material decisions table (| ID | Decision | Mode | Default | Status |, section 8):
+ * [{ id, decision, mode, def, status }]. Any table whose header names Mode, Default and Status counts. */
+function decisions(specText) {
+  const out = [];
+  let cols = null;
+  for (const line of String(specText || '').split(/\r?\n/)) {
+    if (!/^\s*\|/.test(line)) { cols = null; continue; }
+    const c = cells(line);
+    if (cols === null) {
+      const lower = c.map((x) => x.toLowerCase().replace(/\*/g, ''));
+      const at = (name) => lower.indexOf(name);
+      cols = ['mode', 'default', 'status'].every((n) => at(n) !== -1) ? { mode: at('mode'), def: at('default'), status: at('status') } : false;
+      continue;
+    }
+    if (cols === false || !/^[A-Z]+-\d+$/i.test(c[0] || '')) continue;
+    out.push({ id: c[0].toUpperCase(), decision: c[1] || '', mode: (c[cols.mode] || '').toLowerCase(), def: (c[cols.def] || '').trim(), status: (c[cols.status] || '').toLowerCase() });
+  }
+  return out;
+}
+
+const NO_DEFAULT = /^(|-+|—|none|n\/a|no default|tbd)$/i;
+const CLOSED = /^(decided|closed|resolved|approved|accepted)\b/i;
+
+/** Before the spec is approved and before the factory runs: an open hitl decision with no default
+ * blocks; one with a default does not (S1 split after fase-7). A decision whose ID decisions.md
+ * records is taken. A spec without the table is not gated (pre-6.0.4 specs). */
+function gate(project, req) {
+  const dir = path.join(plansRoot(project), req);
+  const rows = decisions(read(path.join(dir, `${req}.spec.md`)));
+  if (!rows.length) return { ok: true, gated: false, blocking: [], defaulted: [], note: `${req}.spec.md has no Material decisions table: the spec gate is not checked` };
+  const recorded = read(path.join(dir, 'decisions.md')) || '';
+  const open = rows.filter((r) => !CLOSED.test(r.status) && !new RegExp(`\\b${r.id}\\b`).test(recorded));
+  const blocking = open.filter((r) => r.mode === 'hitl' && NO_DEFAULT.test(r.def));
+  const defaulted = open.filter((r) => !blocking.includes(r) && !NO_DEFAULT.test(r.def));
+  return { ok: !blocking.length, gated: true, blocking, defaulted, decisions: rows.length };
 }
 
 /** criteria.md: [{ id, reqs }] in file order. */
@@ -147,13 +185,22 @@ function main(argv) {
   const project = path.resolve(opt('--project', '.'));
   const json = flag('--json');
   const [cmd, req] = args;
-  if (!['check', 'matrix'].includes(cmd) || !req) { console.error('usage: trace.js <check|matrix> <req> [--project .] [--json]'); return 3; }
+  if (!['check', 'matrix', 'gate'].includes(cmd) || !req) { console.error('usage: trace.js <check|matrix|gate> <req> [--project .] [--json]'); return 3; }
   try {
     if (cmd === 'check') {
       const r = check(project, req);
       if (json) console.log(JSON.stringify(r, null, 2));
       else console.log(!r.traceable ? r.note : r.ok ? `trace: ${r.requirements} requirement point(s), each with a criterion` : `trace: ${r.problems.length} problem(s)\n${r.problems.map((p) => `- ${p}`).join('\n')}`);
       return r.ok ? 0 : 1;
+    }
+    if (cmd === 'gate') {
+      const g = gate(project, req);
+      const ids = (rows) => rows.map((r) => r.id).join(', ');
+      if (json) console.log(JSON.stringify(g, null, 2));
+      else if (!g.gated) console.log(g.note);
+      else if (g.ok) console.log(`gate: ${g.decisions} decision(s), none blocking${g.defaulted.length ? `; open with a default: ${ids(g.defaulted)}` : ''}`);
+      else console.log(`gate: ${g.blocking.length} open hitl decision(s) without a default block approval\n${g.blocking.map((r) => `- ${r.id}: ${r.decision}`).join('\n')}`);
+      return g.ok ? 0 : 1;
     }
     const m = matrix(project, req);
     if (json) console.log(JSON.stringify(m, null, 2));
@@ -163,4 +210,4 @@ function main(argv) {
 }
 
 if (require.main === module) process.exitCode = main(process.argv);
-module.exports = { requirementPoints, criteria, check, matrix, main };
+module.exports = { requirementPoints, decisions, gate, criteria, check, matrix, main };

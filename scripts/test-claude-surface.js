@@ -763,3 +763,13 @@ test('6.0.2: aldc.yaml can turn certified-review leaves off by configuration', (
   const src = fs.readFileSync(path.join(PLUGIN, 'tools', 'bcquality', 'certified-review.js'), 'utf8');
   assert.match(src, /runtime\.bcqualityDisabledLeaves\(project\)/, 'certified-review passes them as DisabledSkills');
 });
+
+test('6.0.4: the spec lists material decisions and checks the S1 gate before it asks for approval', () => {
+  const spec = fs.readFileSync(path.join(PLUGIN, 'agents', 'al-spec-agent.md'), 'utf8');
+  assert.match(spec, /\*\*Material decisions\*\* table/);
+  assert.match(spec, /tools\/tickets\/trace\.js" gate <req>/);
+  assert.match(spec, /not approvable, in any mode/);
+  for (const t of [path.join(PLUGIN, 'docs', 'templates', 'spec-template.md'), path.resolve(__dirname, '..', 'docs', 'templates', 'spec-template.md')])
+    assert.match(fs.readFileSync(t, 'utf8'), /\| ID \| Decision \| Mode \| Default \| Status \|/);
+  assert.match(fs.readFileSync(path.join(PLUGIN, 'tools', 'factory', 'factory.js'), 'utf8'), /TR\.gate\(project, req\)/);
+});

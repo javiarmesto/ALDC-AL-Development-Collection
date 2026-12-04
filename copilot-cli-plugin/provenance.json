@@ -32,7 +32,7 @@
     "docs/templates/planning-findings-template.md": "aace5cb67b4d0bf57d83b2e5c51314c1de7f76f90ccaf4c87407f751558d8ea1",
     "docs/templates/review-report-contract.md": "3ddbfed5eb1d05805c3d409dc9f09bb8d5d7d11aaa47248f6db920b4947aafbb",
     "docs/templates/skill-template.md": "d71051d887ff1c64cc250534ae84872a531b8ad6763409184ac59877725ddd6f",
-    "docs/templates/spec-template.md": "a67342a10b8887305db37de7bcf5a8617f2fbbe6a1dd8a198fba8c3df82c8bc0",
+    "docs/templates/spec-template.md": "1bc2049c1b22910068e28fe5c976a20112da1d227c42896ea7047dd8e2885aff",
     "docs/templates/technical-spec-template.md": "5b9dbd9ea80e9a060965638d8be9e2594869d0fec4f2ab280307166f9e271916",
     "docs/templates/test-plan-template.md": "d14b5a209b2b5d0f0e6d1302239ca038c83b098bcf297333771cf120d36c0cb2",
     "instructions/al-agent-toolkit.instructions.md": "a07982ca11d946e9468e2a9f519abbb69528da4d62c02f331cb0c7ee3126d504",
@@ -110,13 +110,13 @@
     "tools/context-doctor/README.md": "1bb4fe5d33b20ba50e9c06461697e41709d31361077787773a84740aabe7b264",
     "tools/context-doctor/aldc_context_doctor.py": "e70231f21552d9c6a531f1930828ef1a940ef5179c53976d7949b31e34376cf9",
     "tools/factory/crew.json": "4c273d468a5ec3eee89e57fed3101bb189839a61ce747b42b5884ffec7bee0ee",
-    "tools/factory/factory.js": "f2412e9f5b78655bd255804e550428b3e5ad9b8f70f52a1bfc11058dfcd0e6cb",
+    "tools/factory/factory.js": "e80b6dc8d36dd7bd891048161f9cb88c9496bfe0f3ee092cdec0928f4008b51a",
     "tools/factory/hosts/claude.js": "369f6b22b7139aae9053d9b67fa97506e09e9d8bd2e781a63baccf23563fd7cf",
     "tools/factory/hosts/fake.js": "16e7c900427f37339613b36cae1d996562ab4d6c3d3e164c4a8ebbae6559349f",
     "tools/tickets/integrate.js": "deda203e83e01893e68c9582bf112f5f4d0da2f67c1908924ac0bf578d9a028e",
     "tools/tickets/lib.js": "82c532b6f3f725fa28d8d1b252750aea940ea3c37b5821edf8b132df51f316a8",
     "tools/tickets/tickets.js": "85f69421458d649ce93a2ebb07f86fbd137bddd5c7b0c8795ab0b45a5bb77df8",
-    "tools/tickets/trace.js": "7079f601ba8277859e8b88660fc7a89aeb675e6c1ba79f584f5f6aa45c49bbc5"
+    "tools/tickets/trace.js": "552ce4658a4512e7a83b31f391252f5641d219a257ef962e4587211abfe6f8e1"
   },
   "outputs": {
     "README.md": "6f9b0b234b1ffa3c24d3c7c2a952f5efd72b60aefc143582a79551115f5dc063",
@@ -159,7 +159,7 @@
     "docs/templates/planning-findings-template.md": "aace5cb67b4d0bf57d83b2e5c51314c1de7f76f90ccaf4c87407f751558d8ea1",
     "docs/templates/review-report-contract.md": "3ddbfed5eb1d05805c3d409dc9f09bb8d5d7d11aaa47248f6db920b4947aafbb",
     "docs/templates/skill-template.md": "d71051d887ff1c64cc250534ae84872a531b8ad6763409184ac59877725ddd6f",
-    "docs/templates/spec-template.md": "a67342a10b8887305db37de7bcf5a8617f2fbbe6a1dd8a198fba8c3df82c8bc0",
+    "docs/templates/spec-template.md": "1bc2049c1b22910068e28fe5c976a20112da1d227c42896ea7047dd8e2885aff",
     "docs/templates/technical-spec-template.md": "5b9dbd9ea80e9a060965638d8be9e2594869d0fec4f2ab280307166f9e271916",
     "docs/templates/test-plan-template.md": "d14b5a209b2b5d0f0e6d1302239ca038c83b098bcf297333771cf120d36c0cb2",
     "plugin.json": "5d6ea02ff45c389e5911aedb263fff7fc58eea2a99f05fb65917d97a02a7eeb1",
@@ -225,12 +225,12 @@
     "tools/context-doctor/README.md": "1bb4fe5d33b20ba50e9c06461697e41709d31361077787773a84740aabe7b264",
     "tools/context-doctor/aldc_context_doctor.py": "e70231f21552d9c6a531f1930828ef1a940ef5179c53976d7949b31e34376cf9",
     "tools/factory/crew.json": "4c273d468a5ec3eee89e57fed3101bb189839a61ce747b42b5884ffec7bee0ee",
-    "tools/factory/factory.js": "f2412e9f5b78655bd255804e550428b3e5ad9b8f70f52a1bfc11058dfcd0e6cb",
+    "tools/factory/factory.js": "e80b6dc8d36dd7bd891048161f9cb88c9496bfe0f3ee092cdec0928f4008b51a",
     "tools/factory/hosts/claude.js": "369f6b22b7139aae9053d9b67fa97506e09e9d8bd2e781a63baccf23563fd7cf",
     "tools/factory/hosts/fake.js": "16e7c900427f37339613b36cae1d996562ab4d6c3d3e164c4a8ebbae6559349f",
     "tools/tickets/integrate.js": "deda203e83e01893e68c9582bf112f5f4d0da2f67c1908924ac0bf578d9a028e",
     "tools/tickets/lib.js": "82c532b6f3f725fa28d8d1b252750aea940ea3c37b5821edf8b132df51f316a8",
     "tools/tickets/tickets.js": "85f69421458d649ce93a2ebb07f86fbd137bddd5c7b0c8795ab0b45a5bb77df8",
-    "tools/tickets/trace.js": "7079f601ba8277859e8b88660fc7a89aeb675e6c1ba79f584f5f6aa45c49bbc5"
+    "tools/tickets/trace.js": "552ce4658a4512e7a83b31f391252f5641d219a257ef962e4587211abfe6f8e1"
   }
 }
