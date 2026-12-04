@@ -549,11 +549,11 @@ test('5.4.0: aldc-extras holds the moved roles, depends on aldc and both plugins
   assert.ok(!fs.existsSync(path.join(EXTRAS, 'rules')), 'extras ships no copy of the core rules');
   const manifest = JSON.parse(fs.readFileSync(path.join(EXTRAS, '.claude-plugin', 'plugin.json'), 'utf8'));
   assert.strictEqual(manifest.name, 'aldc-extras');
-  assert.strictEqual(manifest.version, '6.0.3');
+  assert.strictEqual(manifest.version, '6.0.4');
   // 6.0.1: no version ranges. A range resolves only against <plugin>--v<version> git tags, which none of these repositories has.
   assert.deepStrictEqual(manifest.dependencies, [{ name: 'aldc' }]);
   const coreManifest = JSON.parse(fs.readFileSync(path.join(PLUGIN, '.claude-plugin', 'plugin.json'), 'utf8'));
-  assert.strictEqual(coreManifest.version, '6.0.3');
+  assert.strictEqual(coreManifest.version, '6.0.4');
   assert.ok(coreManifest.dependencies.every((d) => d.version === undefined), 'no version ranges in the core dependencies');
   // The root marketplace is repository-only; the npm package does not ship it.
   const rootMarket = path.resolve(PLUGIN, '..', '.claude-plugin', 'marketplace.json');
@@ -563,9 +563,9 @@ test('5.4.0: aldc-extras holds the moved roles, depends on aldc and both plugins
     assert.deepStrictEqual(market.plugins.map((p) => p.name).sort(), ['aldc', 'aldc-extras', 'aldc-verify']);
     assert.strictEqual(entry('aldc').source, './claude-plugin');
     assert.strictEqual(entry('aldc-extras').source, './claude-plugin-extras');
-    for (const n of ['aldc', 'aldc-extras']) assert.strictEqual(entry(n).version, '6.0.3', n + ' version');
+    for (const n of ['aldc', 'aldc-extras']) assert.strictEqual(entry(n).version, '6.0.4', n + ' version');
   }
-  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(PLUGIN, '.claude-plugin', 'marketplace.json'), 'utf8')).plugins[0].version, '6.0.3');
+  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(PLUGIN, '.claude-plugin', 'marketplace.json'), 'utf8')).plugins[0].version, '6.0.4');
 });
 
 test('5.4.0: core and extras name only files they ship; extras reach the core through <aldc-root>', () => {
@@ -800,4 +800,19 @@ test('6.0.4: the architect cannot declare missing symbols without citing the sea
   assert.match(arch, /`Glob` `\*\*\/\.alpackages\/\*\.app`/);
   assert.match(arch, /`Symbols: <glob or tool call> → <result>`/);
   assert.match(arch, /A limitation without that line is not a finding/);
+});
+
+test('6.0.4: versions agree: plugin manifests, both marketplaces, and each pinned ref names its version', () => {
+  const v = (f) => JSON.parse(fs.readFileSync(f, 'utf8')).version;
+  const core = v(path.join(PLUGIN, '.claude-plugin', 'plugin.json'));
+  assert.strictEqual(v(path.join(EXTRAS, '.claude-plugin', 'plugin.json')), core, 'aldc-extras moves with aldc');
+  const inner = JSON.parse(fs.readFileSync(path.join(PLUGIN, '.claude-plugin', 'marketplace.json'), 'utf8'));
+  assert.strictEqual(inner.plugins.find((p) => p.name === 'aldc').version, core);
+  const rootMarket = path.resolve(PLUGIN, '..', '.claude-plugin', 'marketplace.json');
+  if (!fs.existsSync(rootMarket)) return;
+  for (const p of JSON.parse(fs.readFileSync(rootMarket, 'utf8')).plugins) {
+    if (typeof p.source === 'string') { assert.strictEqual(p.version, v(path.resolve(rootMarket, '..', '..', p.source, '.claude-plugin', 'plugin.json')), p.name); continue; }
+    // 6.0.2 shipped aldc-verify with version 0.4.1 and ref v0.4.2: a pinned ref is v<version>.
+    if (p.source.ref) assert.strictEqual(p.source.ref, `v${p.version}`, `${p.name}: ref ${p.source.ref} vs version ${p.version}`);
+  }
 });

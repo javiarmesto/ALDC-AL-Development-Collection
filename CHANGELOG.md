@@ -1,5 +1,45 @@
 # ALDC Changelog
 
+## [Claude Code plugin 6.0.4] - 2026-12-04
+
+Settles the factory after the fase-7 measurement (credit-hold, sales-commission). `aldc` and `aldc-extras` move to 6.0.4.
+
+### Fixed
+- **A Validation-Report with its title inside the JSON block stopped the run.** In sales-commission the validator wrote `### Validation-Report (JSON)` as the first line inside the ```` ```json ```` fence, and `factory.js` blocked (8.48 USD before the resume). Both report parsers now accept the title above the block or inside it, and skip a block that does not parse.
+- **`firstError` searched only the last 6,000 characters.** An error printed early in a long build log was lost. It now searches the whole output; the fixer still gets the tail. (Copilot review on #163.)
+- **`nativePaths` rewrote arguments that are not paths.** `--request-target "/v/health"` became `V:/health`. A `/x/<segment>` is now rewritten only when `X:/<segment>` exists. (Copilot review on #163.)
+- **Nobody recorded the spec gate.** Both specs left `decisions.md` "for the caller". The spec now appends its own `SPEC gate` line: pre-approved pass, `blocked by <IDs>`, or the human's approval with each decision taken.
+- **Two specs, two names for the BCQuality selection.** One wrote outside the convention, the other overwrote the architect's file. The spec now writes `<req>.spec.bcq-selection.json` and never overwrites `<req>.bcq-selection.json`.
+- **The architect declared "no symbols" without looking.** It now globs `**/.alpackages/*.app` and queries the standard objects it touches before it says so, and cites the search (`Symbols: <search> → <result>`).
+
+### Added
+- **Human sign-off list.** When `<req>.bcq-criteria.json` cites permissions or ledger posting and no test ran green, `factory-run.json` gets a `signoff` list (check, objects, criteria), the summary line prints it and the final report lists it under Not verified. A finished run with items there is finished, not signed off.
+- **Blocking decisions as a precondition (S1).** Spec template section 8 has a **Material decisions** table (`ID | Decision | Mode | Default | Status`). `trace.js gate <req>` exits 1 while a `hitl` decision is open, has no default and `decisions.md` does not record it. The spec keeps a failing spec in Draft in any mode, and `factory.js` runs the same gate before the researcher, so it blocks before spending. Decisions with a default do not block.
+- A test checks that plugin manifests and both marketplaces agree and that a pinned `ref` is `v<version>`.
+
+### Moved to 6.1
+- A test runner for the factory, the cost of the certified review (a third of each run), and #10, deterministic integration and verify per wave.
+
+### En castellano
+
+Asienta la fábrica tras la medición de la fase 7 (credit-hold y sales-commission). `aldc` y `aldc-extras` pasan a la 6.0.4.
+
+**Corregido**
+- **Un Validation-Report con el título dentro del bloque JSON paraba el run.** En sales-commission el validador puso `### Validation-Report (JSON)` como primera línea dentro del bloque ```` ```json ```` y `factory.js` se bloqueó (8,48 USD antes de reanudar). Los dos parsers de informes aceptan ahora el título encima del bloque o dentro, y saltan un bloque que no se puede leer.
+- **`firstError` solo miraba los últimos 6.000 caracteres.** Un error impreso al principio de un log largo se perdía. Ahora busca en la salida completa; quien corrige sigue recibiendo el final. (Revisión de Copilot en #163.)
+- **`nativePaths` reescribía argumentos que no son rutas.** `--request-target "/v/health"` acababa en `V:/health`. Ahora `/x/<segmento>` solo se reescribe si existe `X:/<segmento>`. (Revisión de Copilot en #163.)
+- **Nadie anotaba la puerta de la spec.** Las dos specs dejaban `decisions.md` "para quien invoque". La spec añade ahora su propia línea `SPEC gate`: aprobada en `pre-approved`, `blocked by <IDs>` o la aprobación humana con cada decisión tomada.
+- **Dos specs, dos nombres para la selección BCQuality.** Una escribió fuera de la convención y la otra sobrescribió la del arquitecto. La spec escribe ahora `<req>.spec.bcq-selection.json` y nunca sobrescribe `<req>.bcq-selection.json`.
+- **El arquitecto declaraba "sin símbolos" sin mirar.** Ahora busca `**/.alpackages/*.app` y consulta los objetos estándar que toca antes de decirlo, y cita la búsqueda (`Symbols: <búsqueda> → <resultado>`).
+
+**Añadido**
+- **Lista de firma humana.** Si `<req>.bcq-criteria.json` cita permisos o registro contable y ningún test ha pasado, `factory-run.json` lleva una lista `signoff` (comprobación, objetos, criterios), la línea de resumen la muestra y el informe final la recoge en Not verified. Un run `finished` con elementos ahí está terminado, no firmado.
+- **Las decisiones bloqueantes como requisito previo (S1).** La sección 8 de la plantilla de spec tiene una tabla **Material decisions** (`ID | Decision | Mode | Default | Status`). `trace.js gate <req>` sale con 1 mientras haya una decisión `hitl` abierta, sin valor por defecto y sin anotar en `decisions.md`. La spec se queda en Draft en cualquier modo, y `factory.js` pasa la misma puerta antes del investigador, así que se para antes de gastar. Las decisiones con valor por defecto no bloquean.
+- Un test comprueba que los manifiestos y los dos marketplaces coinciden y que un `ref` fijado es `v<versión>`.
+
+**Pasa a la 6.1**
+- Un test runner para la fábrica, el coste de la revisión certificada (un tercio de cada run) y la #10, integración y verify deterministas por ola.
+
 ## [Claude Code plugin 6.0.3] - 2026-12-03
 
 Fixes from the first unattended factory pilot. `aldc` and `aldc-extras` move to 6.0.3.

@@ -108,8 +108,8 @@
     "tools/context-doctor/aldc_context_doctor.py": "8792be3dd86d3716c5fe08afc6477e21bed90f4855828046f1b11e5915660d5a"
   },
   "outputs": {
-    ".claude-plugin/marketplace.json": "ce4b963f1f915040daad5cfccee269e57f9296d87843bf2067baaafb4638ade1",
-    ".claude-plugin/plugin.json": "8571d6c7c2df33d5c1b078aa51f6223a825b248badc465c26c8cd163f452b2ee",
+    ".claude-plugin/marketplace.json": "928060f29cd6a85d147adbaa3c8b15cdbdef5f8a68f2089f7850a22f4cdf0f7d",
+    ".claude-plugin/plugin.json": "2598fc42c573d93e4329c04b8120579379da4d29142adde5cca544a17fabd361",
     ".mcp.json": "085c9a97ebd647d44dd6dc6f82c3cc79a57afcf53438f4d0251d7054bcb4522b",
     "CLAUDE.md": "0f9f41140675e3ee5c6791f9318e0f59bf0df6b700a698571835f1a11dc4591a",
     "README.md": "80643dd6e928335ca9c893ebb0351f297d74e862d4d77b366073d667f7a1ab72",
