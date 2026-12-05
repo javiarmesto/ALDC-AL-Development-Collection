@@ -355,3 +355,36 @@ test('composed super report passes the real Validate-FindingsReport.ps1 with an 
     assert.ok(vp.codes.includes('SUPER_ACCEPTED_LEAF_MISSING'), vp.error);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// 6.0.4 (H7): every call of one review shares the same prompt head (contracts + sources), so the
+// prompt cache serves it to every call after the first.
+test('H7: leaf and self-review prompts start with the same head, which holds every source', () => {
+  const contracts = { read: 'READ contract', doLeaf: 'DO contract' };
+  const ctx = { bcVersion: 28, countries: null, layers: ['microsoft'], appJsons: ['App/app.json'] };
+  const sourcePaths = ['App/a.al', 'App/b.al'];
+  const sources = '--- BEGIN SOURCE App/a.al (1 lines) ---\n1| codeunit 50100 A {}\n--- END SOURCE App/a.al ---\n\n--- BEGIN SOURCE App/b.al (1 lines) ---\n1| codeunit 50101 B {}\n--- END SOURCE App/b.al ---';
+  const base = { contracts, ctx, project: '/p', bcq: '/bcq', sourcePaths, sources, retryNote: null };
+  const head = cr.sharedHead({ contracts, project: '/p', sourcePaths, sources });
+  const a = cr.leafPrompt({ ...base, leaf: { id: 'al-ui-review', path: 'x/ui.md', version: 1 }, leafText: 'UI leaf', catalogs: { ui: { files: [] } } });
+  const b = cr.leafPrompt({ ...base, leaf: { id: 'al-security-review', path: 'x/sec.md', version: 2 }, leafText: 'Security leaf', catalogs: { security: { files: [] } }, retryNote: 'bad json' });
+  const s = cr.selfReviewPrompt({ contracts, superText: '### Agent self-review pass\nx\n### Suggested-code guidance\ny\n### Summary and rollup', project: '/p', bcq: '/bcq', sourcePaths, sources, accepted: [], retrieved: [], retryNote: null });
+  for (const p of [a, b, s]) assert.ok(p.startsWith(head), 'prompt starts with the shared head');
+  assert.ok(head.includes('codeunit 50100 A') && head.includes('codeunit 50101 B'), 'the head holds every source');
+  for (const p of [a, b, s]) assert.equal(p.split('--- BEGIN SOURCE App/a.al').length - 1, 1, 'sources appear once, in the head');
+  assert.ok(!head.includes('al-ui-review') && !head.includes('Security leaf'), 'nothing leaf-specific in the head');
+});
+
+test('H7: pool with warmFirst runs the first item alone, then the rest concurrently', async () => {
+  const events = [];
+  let inFlight = 0, maxAfterFirst = 0;
+  const out = await cr.pool([0, 1, 2, 3, 4], 3, async (x) => {
+    inFlight++; events.push(`start ${x}`);
+    if (x !== 0) maxAfterFirst = Math.max(maxAfterFirst, inFlight);
+    await new Promise((r) => setTimeout(r, 5));
+    inFlight--; events.push(`end ${x}`);
+    return x * 10;
+  }, { warmFirst: true });
+  assert.deepEqual(out, [0, 10, 20, 30, 40]);
+  assert.deepEqual(events.slice(0, 2), ['start 0', 'end 0'], 'the first item finishes before any other starts');
+  assert.equal(maxAfterFirst, 3, 'the rest still run with the concurrency limit');
+});

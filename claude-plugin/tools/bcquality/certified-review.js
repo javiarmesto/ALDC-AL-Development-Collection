@@ -539,10 +539,28 @@ function sharedPreamble(contracts) {
   ].join('\n');
 }
 
+// 6.0.4 (H7): every call of one review starts with the same block (contracts + the line-numbered
+// sources), and only then the part that differs (leaf skill, catalog, task). The prompt cache matches
+// on the longest shared prefix, so after the first call the other calls read that block from the
+// cache instead of writing it again. Fase 8 measured the shared system prompt (4,119 tokens) already
+// read across separate `claude -p` processes; the sources (~210k tokens) sat after the leaf text and
+// were written again by each of the 20 calls (~98 % of the cache writes).
+function sharedHead({ contracts, project, sourcePaths, sources }) {
+  return [
+    sharedPreamble(contracts),
+    '',
+    `=== BEGIN SOURCES (final-file snapshot of the review scope under ${toPosix(project)}, 1-based line numbers; the \`N| \` prefix is not part of the file) ===`,
+    `Scope: ${sourcePaths.map((p) => '`' + p + '`').join(', ')}`,
+    '',
+    sources,
+    '=== END SOURCES ===',
+  ].join('\n');
+}
+
 function leafPrompt({ contracts, leaf, leafText, catalogs, ctx, project, bcq, sourcePaths, sources, retryNote }) {
   const bcqFs = toPosix(bcq);
   return [
-    sharedPreamble(contracts),
+    sharedHead({ contracts, project, sourcePaths, sources }),
     '',
     `=== BEGIN LEAF SKILL ${leaf.path} (id ${leaf.id}, version ${leaf.version}) ===`, leafText, '=== END LEAF SKILL ===',
     '',
@@ -558,7 +576,7 @@ function leafPrompt({ contracts, leaf, leafText, catalogs, ctx, project, bcq, so
     'Host constraints for this invocation (they implement READ and DO in this context; they do not relax them):',
     `1. Catalog: the host already ran READ's bounded catalog retrieval (tools/Search-Knowledge.ps1 with -Technologies al${ctx.bcVersion ? ' -BCVersion ' + ctx.bcVersion : ''}, every page consumed until \`complete\` is true) for your domain(s). The complete catalog is below. It is your catalog snapshot: apply your Relevance and Worklist to it and copy every cited path verbatim from it. PowerShell helpers are not available to you.`,
     `2. Article bodies: open each worklisted article with the Read tool at \`${bcqFs}/<exact catalog path>\`, with no offset and no limit, so the whole file is read through EOF (READ's native bounded read). Only articles you opened that way count as retrieved; the host records them from your tool calls and the acceptance gate rejects any reference you did not open in full. Read a sibling .good.al/.bad.al sample only when your leaf asks for it.`,
-    '3. Sources: the final-file snapshot of every in-scope source file is embedded below with 1-based line numbers (the `N| ` prefix is not part of the file). You may Read the same files under the project root. Every `location.file` MUST be one of the in-scope paths exactly as written above; `line` and any range MUST be final-file line numbers; when a range is present, `start-line` MUST equal `line`.',
+    '3. Sources: the final-file snapshot of every in-scope source file is embedded above (SOURCES block) with 1-based line numbers (the `N| ` prefix is not part of the file). You may Read the same files under the project root. Every `location.file` MUST be one of the in-scope paths exactly as written above; `line` and any range MUST be final-file line numbers; when a range is present, `start-line` MUST equal `line`.',
     "4. Do not read the project's `.claude` folder or anything outside the in-scope sources, app.json files and the BCQuality root. You cannot and must not write files.",
     `5. Your final message MUST be exactly one strict JSON findings-report whose \`skill\` is {"id": "${leaf.id}", "version": ${leaf.version}} and nothing else: no prose, no markdown fences. It is a leaf report: no \`sub-results\`, no \`skipped-sub-skills\`, no \`from-sub-skill\`. \`skill\`, \`outcome\`, \`summary\` (counts and coverage), \`findings\` and \`suppressed\` are required for every outcome, including \`not-applicable\` and \`no-knowledge\` (use empty arrays). Every finding sets \`domain\` to the label your leaf's Output section requires. Apply DO's producer pre-emission checklist and reference-integrity gate before answering. The host validates it with tools/Validate-FindingsReport.ps1 -SkillKind leaf against the scope above and the set of articles you opened in full; any defect discards the whole report.`,
     retryNote ? `\nA previous attempt for this leaf was rejected by the host's acceptance gate with: ${retryNote}\nProduce a fresh, complete report that passes the gate. Do not salvage the previous answer.` : '',
@@ -566,8 +584,6 @@ function leafPrompt({ contracts, leaf, leafText, catalogs, ctx, project, bcq, so
     '=== BEGIN CATALOG (host-retrieved, complete) ===',
     JSON.stringify(Object.values(catalogs), null, 0),
     '=== END CATALOG ===',
-    '',
-    sources,
   ].join('\n');
 }
 
@@ -579,13 +595,13 @@ function selfReviewPrompt({ contracts, superText, project, bcq, sourcePaths, sou
   const selfReview = section(superText, '### Agent self-review pass', '### Suggested-code guidance');
   const suggested = section(superText, '### Suggested-code guidance', '### Summary and rollup');
   return [
-    sharedPreamble(contracts),
+    sharedHead({ contracts, project, sourcePaths, sources }),
     '',
     `=== BEGIN EXCERPT ${SUPER_SKILL_PATH} ===`, selfReview, '', suggested, '=== END EXCERPT ===',
     '',
     '=== TASK ===',
     'Perform ONLY the al-code-review super-skill "Agent self-review pass" (its own final iteration). Every selected leaf has already run in its own isolated context; the host accepted their findings-reports (below, in declared order) and composes the rollup itself. Reason over the cross-cutting concerns and the seams between leaf domains. Emitting zero agent findings is valid when no candidate clears DO\'s precision bar; never pad.',
-    `Scope: these repo-relative source paths under ${toPosix(project)}: ${sourcePaths.map((p) => '`' + p + '`').join(', ')} (embedded below with 1-based line numbers; the \`N| \` prefix is not part of the file).`,
+    `Scope: these repo-relative source paths under ${toPosix(project)}: ${sourcePaths.map((p) => '`' + p + '`').join(', ')} (embedded above in the SOURCES block).`,
     `Knowledge the leaves loaded (opened in full): ${retrieved.length ? retrieved.map((p) => '`' + p + '`').join(', ') : 'none'}. You may Read any of them at \`${toPosix(bcq)}/<path>\` to validate a candidate.`,
     'Host rules for this step:',
     '1. A candidate already covered by a leaf finding at the same location: drop it (no duplicate).',
@@ -600,8 +616,6 @@ function selfReviewPrompt({ contracts, superText, project, bcq, sourcePaths, sou
     '=== BEGIN ACCEPTED LEAF REPORTS (declared order) ===',
     JSON.stringify(accepted),
     '=== END ACCEPTED LEAF REPORTS ===',
-    '',
-    sources,
   ].join('\n');
 }
 
@@ -785,9 +799,14 @@ function taskContext(project) {
   return { appJsons: appJsons.sort(), bcVersion, countries: null, layers: envList('BCQUALITY_ENABLED_LAYERS'), disabled: [...new Set([...envList('BCQUALITY_DISABLED_SKILLS'), ...runtime.bcqualityDisabledLeaves(project)])].sort() };
 }
 
-async function pool(items, limit, fn) {
+/**
+ * Runs fn over items with at most `limit` in flight. With warmFirst (H7) the first item runs alone,
+ * so its call writes the shared prompt head to the cache before the others start and read it.
+ */
+async function pool(items, limit, fn, { warmFirst = false } = {}) {
   const results = new Array(items.length);
   let next = 0;
+  if (warmFirst && items.length > 1) { results[0] = await fn(items[0], 0); next = 1; }
   const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
     while (next < items.length) { const i = next++; results[i] = await fn(items[i], i); }
   });
@@ -1037,7 +1056,7 @@ async function main(argv) {
     const r = await runLeaf(leaf);
     process.stderr.write(`[certified-review] ${leaf.id}: ${r.outcome} (attempts ${r.attempts}, ${r.cost_usd.toFixed(3)} USD, ${r.seconds}s)\n`);
     return r;
-  });
+  }, { warmFirst: true });
   leafRecords.push(...records);
   for (const l of leaves) {
     const r = records.find((x) => x.id === l.id);
@@ -1118,6 +1137,7 @@ module.exports = {
   leafDomains, mergeCatalogPages, validatorCodes, extractJson, normalizeRanges, retrievedArticles, coverageEvidenceError, failedLeafResult, deriveSuperOutcome,
   composeSuperReport, checkAgentFindings, decideVerdict, doForLeaf, neutralSettings, claudeArgs, validateReport, pwshAvailable, ToolFailure,
   modelPrices, callBudget, budgetPlan, retryCap, budgetShortfall, usageTokens, addTokens, tokensText,
+  sharedHead, leafPrompt, selfReviewPrompt, pool,
 };
 
 if (require.main === module) {
