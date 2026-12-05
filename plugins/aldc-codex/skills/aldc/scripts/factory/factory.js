@@ -111,11 +111,14 @@ function signoff(dir, req, steps = []) {
 const P = {
   researcher: (req, dir) => `Research for requirement ${req}. Read the approved spec ${path.join(dir, `${req}.spec.md`)}${fs.existsSync(path.join(dir, `${req}.architecture.md`)) ? ' and its architecture' : ''}. Return structured findings (AL objects, dependencies, event architecture with its Standard Flow, test project structure), not a plan.`,
   cutter: (req) => `Run the ALDC tickets workflow for requirement ${req} (on Claude Code: /aldc:tickets ${req}) in pre-approved mode: write tickets/criteria.md and the tickets, and loop on tickets.js validate until it passes. Record the approved-cut gate in decisions.md. Do not build anything.`,
-  implementer: (req, dir, ticket) => [
+  implementer: (req, dir, ticket, refusal = null) => [
     `You build one ticket of requirement ${req}, in pre-approved mode. You run in a git worktree, in parallel with other tickets.`,
     `Use only the ticket's object_ids, do not edit its shared_files (list the entries you need under "### Shared File Entries"), and do not run git.`,
     `Each shared-file entry is the exact AL to add, not prose: for a permission set, the permission lines with the letters the ticket's criteria and decisions.md require (lowercase rimd is indirect, for tables reached only through a codeunit with Permissions). If you are unsure which letters apply, write the narrower ones and say why under "### Notes".`,
     `Plan files (read only): ${dir}. Research: ${path.join(dir, 'research.md')}.`,
+    // 6.0.4 (H5): a retry after a refusal is told why; the same refusal again blocks the ticket.
+    ...(refusal ? ['', `The integration guard refused your previous attempt at this ticket, and will refuse the same changes again:`, ...refusal.map((p) => `- ${p}`),
+      `Fix exactly that. If the ticket cannot be built without it (for example an object another ticket owns), change nothing and say so under "### Issues / Notes".`] : []),
     '', '--- ticket ---', read(ticket.file) || '',
   ].join('\n'),
   integrator: (req, entries, extra) => [
@@ -300,6 +303,7 @@ async function runFactory(opts) {
     if (pending.length) { note('resume', { merged: pending.map((m) => m.t.data.id) }); await finish(pending, 0); }
     // 4. Waves.
     const tries = {};
+    const refusals = {};   // 6.0.4 (H5): the last integration refusal of each ticket
     for (let wave = 1; ; wave++) {
       const w = T.wave(project, req);
       if (!w.tickets.length) break;
@@ -321,7 +325,7 @@ async function runFactory(opts) {
         if (add.status !== 0) throw new Error(`git worktree add: ${add.stderr}`);
         return { t, wt, n };
       });
-      const settled = await Promise.allSettled(jobs.map(({ t, wt, n }) => step('implementer', { prompt: P.implementer(req, dir, t), cwd: wt, ticket: t.data.id, attempt: n })));
+      const settled = await Promise.allSettled(jobs.map(({ t, wt, n }) => step('implementer', { prompt: P.implementer(req, dir, t, refusals[t.data.id]), cwd: wt, ticket: t.data.id, attempt: n })));
       const stop = settled.find((x) => x.status === 'rejected');
       const outs = [];
       settled.forEach((x, i) => {
@@ -349,9 +353,15 @@ async function runFactory(opts) {
           result(t, `# ${t.data.id} result: ${t.data.title}\n\n**Status:** done · **Date:** ${new Date().toISOString()} · **Wave:** ${wave} · **Integration:** nothing to merge\n\nThe implementer changed nothing: the ticket's objects are already on aldc/${req} (${present.map((o) => `${o.type} ${o.id} in ${o.file}`).join(', ')}). The final review checks its criteria.\n\n**Review:** pending final review\n`);
           setStatus(t.data.id, 'done'); note('satisfied', { ticket: t.data.id, objects: present }); continue;
         }
-        if (tries[t.data.id] > caps.retries) {
-          result(t, `# ${t.data.id} result: ${t.data.title}\n\n**Status:** blocked · **Date:** ${new Date().toISOString()}\n\nIntegration failed ${tries[t.data.id]} times: ${(r.problems || r.conflicts || [r.status]).join('; ')}\n`);
+        // 6.0.4 (H5): the integration guard is deterministic. The same refusal twice blocks the ticket
+        // at once (Pleo: T-03 was refused 3 times for the same object, 2.89 USD for nothing).
+        const refusal = r.status === 'refused' ? [...(r.problems || [])].sort() : null;
+        const repeated = refusal && refusals[t.data.id] && JSON.stringify(refusal) === JSON.stringify(refusals[t.data.id]);
+        refusals[t.data.id] = refusal;
+        if (repeated || tries[t.data.id] > caps.retries) {
+          result(t, `# ${t.data.id} result: ${t.data.title}\n\n**Status:** blocked · **Date:** ${new Date().toISOString()}\n\n${repeated ? `The integration guard refused ${tries[t.data.id]} attempts with the same problems; another try would repeat it. Fix the ticket (object_ids, Objects table) and run the factory again` : `Integration failed ${tries[t.data.id]} times`}: ${(r.problems || r.conflicts || [r.status]).join('; ')}\n`);
           setStatus(t.data.id, 'blocked');
+          if (repeated) note('blocked', { ticket: t.data.id, reason: 'the same integration refusal twice' });
         } else setStatus(t.data.id, 'ready');
       }
       if (merged.length) await finish(merged, wave);

@@ -207,6 +207,20 @@ test('a ticket refused at integration is discarded and rebuilt; it blocks after 
   assert.deepStrictEqual(T.summary(r2, 'demo').blocked, ['T-03']);
 });
 
+test('6.0.4 (H5): the same integration refusal twice blocks the ticket at once; the retry prompt carries the refusal', async () => {
+  const { root } = project();
+  const always = script((c) => (c.role === 'implementer' && c.ticket === 'T-03' ? { files: { 'App/src/T-03.Codeunit.al': 'codeunit 50148 "Wrong"\n{\n}\n' } } : null));
+  const { run, calls } = await factory(root, always);   // crew default: retries 2, so 3 tries before 6.0.4
+  assert.strictEqual(run.outcome, 'blocked');
+  assert.match(run.reason, /blocked tickets: T-03/);
+  const t03 = calls.filter((c) => c.role === 'implementer' && c.ticket === 'T-03');
+  assert.deepStrictEqual(t03.map((c) => c.attempt), [1, 2]);
+  assert.doesNotMatch(t03[0].prompt, /refused your previous attempt/);
+  assert.match(t03[1].prompt, /refused your previous attempt[\s\S]*codeunit 50148 is outside the ticket's object_ids/);
+  assert.ok(run.steps.some((s) => s.kind === 'blocked' && s.ticket === 'T-03' && /same integration refusal/.test(s.reason)));
+  assert.match(fs.readFileSync(path.join(root, '.github', 'plans', 'demo', 'tickets', 'T-03.result.md'), 'utf8'), /same problems/);
+});
+
 test('the budget cap stops the run with blocked.md, and a new run resumes without redoing research or the cut', async () => {
   const { root, dir } = project();
   const first = await factory(root, script(), { caps: { budgetUsd: 0.9 } });
