@@ -643,12 +643,22 @@ function modelPrices(model) {
 
 const usd2 = (n) => Math.round(n * 100) / 100;
 
-/** Cap for one `claude -p` call from its prompt size: never below `floor`. */
-function callBudget({ promptBytes, model, floor }) {
+/**
+ * Cap for one `claude -p` call from its prompt size: never below `floor`. The cap assumes nothing is
+ * cached (the call may miss the cache), so it stays the hard ceiling of the call.
+ * With `headBytes` (H7, 6.0.4) it also gives `warmUsd`: the expected cost when the shared head is
+ * already in the prompt cache (read, not written) and only the tail is written.
+ */
+function callBudget({ promptBytes, model, floor, headBytes = 0 }) {
   const p = modelPrices(model);
   const promptTokens = Math.ceil(promptBytes / BYTES_PER_TOKEN);
-  const estimate = ((promptTokens * (p.cacheWrite + READ_ALLOWANCE * p.cacheRead) + OUTPUT_ALLOWANCE * p.output) / 1e6) * BUDGET_MARGIN;
-  return { usd: Math.max(floor, Math.ceil(estimate * 100) / 100), promptTokens, estimateUsd: usd2(estimate), floor };
+  const headTokens = Math.min(promptTokens, Math.ceil(headBytes / BYTES_PER_TOKEN));
+  const tailTokens = promptTokens - headTokens;
+  const out = OUTPUT_ALLOWANCE * p.output;
+  const estimate = ((promptTokens * (p.cacheWrite + READ_ALLOWANCE * p.cacheRead) + out) / 1e6) * BUDGET_MARGIN;
+  const warm = ((headTokens * (1 + READ_ALLOWANCE) * p.cacheRead + tailTokens * (p.cacheWrite + READ_ALLOWANCE * p.cacheRead) + out) / 1e6) * BUDGET_MARGIN;
+  const usd = Math.max(floor, Math.ceil(estimate * 100) / 100);
+  return { usd, promptTokens, headTokens, estimateUsd: usd2(estimate), warmUsd: Math.min(usd, Math.ceil(warm * 100) / 100), floor };
 }
 
 /**
@@ -661,11 +671,19 @@ function retryCap({ subtype, cap }) {
   return subtype === 'error_max_budget_usd' ? { usd: usd2(cap * 2), raised: true } : { usd: cap, raised: false };
 }
 
-/** The run's budget plan: one cap per leaf and one for the self-review, and the worst cases. */
+/**
+ * The run's budget plan: one cap per leaf and one for the self-review, the worst cases, and the
+ * expected cost (H7): the first leaf runs alone and writes the shared head (its cap), every later
+ * call reads it (its warmUsd).
+ */
 function budgetPlan({ leafBudgets, selfReviewBudget, opts }) {
-  const caps = [...Object.values(leafBudgets).map((b) => b.usd), selfReviewBudget.usd];
+  const all = [...Object.values(leafBudgets), selfReviewBudget];
+  const caps = all.map((b) => b.usd);
   const sum = caps.reduce((s, x) => s + x, 0);
+  const expected = all.reduce((s, b, i) => s + (i === 0 ? b.usd : (b.warmUsd ?? b.usd)), 0);
   return {
+    expectedUsd: usd2(expected),
+    maxCallUsd: Math.max(0, ...caps),
     perCall: opts.budgetPerLeaf, floorPerCall: opts.budgetPerLeaf, model: opts.model, maxTotalUsd: opts.maxTotalUsd, concurrency: opts.concurrency,
     perLeafUsd: Object.fromEntries(Object.entries(leafBudgets).map(([id, b]) => [id, b.usd])), selfReviewUsd: selfReviewBudget.usd,
     promptTokens: Math.max(0, ...Object.values(leafBudgets).map((b) => b.promptTokens)),
@@ -675,11 +693,17 @@ function budgetPlan({ leafBudgets, selfReviewBudget, opts }) {
   };
 }
 
-/** Why the total cannot pay for every call once (no model call is launched then), or null. */
+/**
+ * Why the total cannot pay for every call once (no model call is launched then), or null.
+ * 6.0.4: the check uses the expected cost with the shared head cached (H7), not the sum of the
+ * no-cache caps, which refused a Pleo-sized review below ~26 USD that costs far less. The total must
+ * still hold the largest single call at its full cap (a call can always miss the cache).
+ */
 function budgetShortfall(budget) {
-  if (budget.maxTotalUsd + 1e-9 >= budget.upperBoundUsd) return null;
+  const need = Math.max(budget.expectedUsd ?? budget.upperBoundUsd, budget.maxCallUsd ?? 0);
+  if (budget.maxTotalUsd + 1e-9 >= need) return null;
   const calls = Object.keys(budget.perLeafUsd).length + 1;
-  return `needs ${budget.upperBoundUsd.toFixed(2)} USD for ${calls} calls (caps from prompt size, ~${budget.promptTokens} tokens each), --max-total-usd is ${budget.maxTotalUsd.toFixed(2)} USD`;
+  return `needs ${need.toFixed(2)} USD expected for ${calls} calls (prompts ~${budget.promptTokens} tokens, shared head cached after the first call; worst case without cache ${budget.upperBoundUsd.toFixed(2)} USD), --max-total-usd is ${budget.maxTotalUsd.toFixed(2)} USD`;
 }
 
 // ---------------------------------------------------------------- neutral claude -p
@@ -919,7 +943,8 @@ async function main(argv) {
   const sources = sourceBlock(opts.project, sourcePaths);
   const superText = readText(path.join(bcq, SUPER_SKILL_PATH));
   const leafPromptFor = (leaf, retryNote = null) => leafPrompt({ contracts, leaf, leafText: leaf.text, catalogs: Object.fromEntries(leaf.domains.map((d) => [d, catalogs[d]])), ctx, project: opts.project, bcq, sourcePaths, sources, retryNote });
-  const budgetFor = (prompt) => callBudget({ promptBytes: Buffer.byteLength(prompt, 'utf8'), model: opts.model, floor: opts.budgetPerLeaf });
+  const headBytes = Buffer.byteLength(sharedHead({ contracts, project: opts.project, sourcePaths, sources }), 'utf8');
+  const budgetFor = (prompt) => callBudget({ promptBytes: Buffer.byteLength(prompt, 'utf8'), model: opts.model, floor: opts.budgetPerLeaf, headBytes });
   const leafBudgets = Object.fromEntries(leaves.map((l) => [l.id, budgetFor(leafPromptFor(l))]));
   // The self-review prompt also carries the accepted leaf reports: 4 KB each is allowed for them here.
   const selfReviewBudget = budgetFor(selfReviewPrompt({ contracts, superText, project: opts.project, bcq, sourcePaths, sources, accepted: [], retrieved: [], retryNote: null }) + ' '.repeat(4096 * leaves.length));
@@ -932,7 +957,7 @@ async function main(argv) {
   };
   if (opts.dryRun) {
     console.log(JSON.stringify(plan, null, 2));
-    console.log(`dry-run: ${sourcePaths.length} source file(s), ${leaves.length} leaf/leaves + 1 self-review call; prompts up to ~${plan.budget.promptTokens} tokens, cap per call ${Math.min(...Object.values(plan.budget.perLeafUsd), plan.budget.selfReviewUsd)}-${Math.max(...Object.values(plan.budget.perLeafUsd), plan.budget.selfReviewUsd)} USD (floor ${opts.budgetPerLeaf}); worst case ${plan.budget.upperBoundUsd} USD without retries, ${plan.budget.upperBoundWithRetriesUsd} USD with retries (cap ${opts.maxTotalUsd} USD). Nothing launched.`);
+    console.log(`dry-run: ${sourcePaths.length} source file(s), ${leaves.length} leaf/leaves + 1 self-review call; prompts up to ~${plan.budget.promptTokens} tokens, cap per call ${Math.min(...Object.values(plan.budget.perLeafUsd), plan.budget.selfReviewUsd)}-${Math.max(...Object.values(plan.budget.perLeafUsd), plan.budget.selfReviewUsd)} USD (floor ${opts.budgetPerLeaf}); expected ${plan.budget.expectedUsd} USD with the shared head cached after the first call; worst case ${plan.budget.upperBoundUsd} USD without cache or retries, ${plan.budget.upperBoundWithRetriesUsd} USD with retries (cap ${opts.maxTotalUsd} USD). Nothing launched.`);
     try { fs.rmSync(tmpHost, { recursive: true, force: true }); } catch { /* ignore */ }
     return 0;
   }
@@ -963,12 +988,16 @@ async function main(argv) {
   let reserved = 0;
   let budgetStop = false;
   // A raised-cap retry (H3) that does not fit is skipped without stopping the other calls (soft).
-  const reserve = (cap, soft = false) => {
+  // 6.0.4 (H7): a call launches only if its full cap fits next to what is spent and what the calls in
+  // flight are expected to cost; it then holds its expected cost (its cap for the warm-up call and
+  // raised retries, its warm estimate otherwise). If the cache misses, the overrun is bounded by the
+  // calls in flight, each still stopped at its own cap.
+  const reserve = (cap, soft = false, expect = cap) => {
     if (budgetStop) return false;
     if (spent + reserved + cap > opts.maxTotalUsd + 1e-9) { if (!soft) budgetStop = true; return false; }
-    reserved += cap; return true;
+    reserved += expect; return true;
   };
-  const release = (cap, cost) => { reserved -= cap; spent += cost; };
+  const release = (expect, cost) => { reserved -= expect; spent += cost; };
   const accepted = {};
   const leafRecords = [];
   const retrievedUnion = new Set();
@@ -980,8 +1009,10 @@ async function main(argv) {
     let next = null;   // retryCap of the previous attempt
     for (let attempt = 1; attempt <= 2; attempt++) {
       const prompt = leafPromptFor(leaf, retryNote);
-      const cap = next && next.raised ? next.usd : budgetFor(prompt).usd;
-      if (!reserve(cap, !!(next && next.raised))) {
+      const b = budgetFor(prompt);
+      const cap = next && next.raised ? next.usd : b.usd;
+      const expect = (next && next.raised) || (leaf === leaves[0] && attempt === 1) ? cap : b.warmUsd;
+      if (!reserve(cap, !!(next && next.raised), expect)) {
         rec.notInvoked = rec.attempts === 0;
         if (next && next.raised) rec.retrySkipped = `the retry at a raised cap of ${cap} USD does not fit the ${opts.maxTotalUsd} USD total`;
         break;
@@ -989,7 +1020,7 @@ async function main(argv) {
       rec.attempts = attempt;
       const dir = path.join(leafDir, `attempt-${attempt}-${crypto.randomUUID()}`);
       const run = await runClaude({ dir, prompt, model: opts.model, budget: cap, project: opts.project, bcq });
-      release(cap, run.cost);
+      release(expect, run.cost);
       rec.cost_usd += run.cost; addTokens(rec.tokens, run.tokens); rec.seconds = Math.round((rec.seconds + run.seconds) * 10) / 10;
       const detail = { attempt, dir: toPosix(path.relative(runRoot, dir)), exit: run.code, subtype: run.result && run.result.subtype, budget_usd: cap, cost_usd: run.cost, tokens: run.tokens, seconds: run.seconds };
       rec.attemptsDetail.push(detail);
@@ -1077,12 +1108,14 @@ async function main(argv) {
     let next = null;
     for (let attempt = 1; attempt <= 2; attempt++) {
       const prompt = selfReviewPrompt({ contracts, superText, project: opts.project, bcq, sourcePaths, sources, accepted: acceptedOrdered, retrieved: [...retrievedUnion].sort(), retryNote: note });
-      const cap = next && next.raised ? next.usd : budgetFor(prompt).usd;
-      if (!reserve(cap, !!(next && next.raised))) { selfReview.reason = next && next.raised ? `the retry at a raised cap of ${cap} USD does not fit the ${opts.maxTotalUsd} USD total` : 'total budget cap reached before the self-review'; break; }
+      const b = budgetFor(prompt);
+      const cap = next && next.raised ? next.usd : b.usd;
+      const expect = next && next.raised ? cap : b.warmUsd;
+      if (!reserve(cap, !!(next && next.raised), expect)) { selfReview.reason = next && next.raised ? `the retry at a raised cap of ${cap} USD does not fit the ${opts.maxTotalUsd} USD total` : 'total budget cap reached before the self-review'; break; }
       selfReview.attempts = attempt;
       const dir = path.join(runRoot, '_self-review', `attempt-${attempt}-${crypto.randomUUID()}`);
       const run = await runClaude({ dir, prompt, model: opts.model, budget: cap, project: opts.project, bcq });
-      release(cap, run.cost);
+      release(expect, run.cost);
       selfReview.cost_usd += run.cost; addTokens(selfReview.tokens, run.tokens); selfReview.seconds = Math.round((selfReview.seconds + run.seconds) * 10) / 10;
       next = retryCap({ subtype: run.result && run.result.subtype, cap });
       if (!run.result || run.result.subtype !== 'success') { note = `claude -p did not finish successfully (${(run.result && run.result.subtype) || 'exit ' + run.code})`; continue; }

@@ -292,7 +292,7 @@ test('retry cap (6.0.4 H3): a call that hit its cap is not retried with the same
 
 test('budget shortfall (6.0.4 H2): a total that cannot pay every call once is refused before any call', () => {
   const plan = cr.budgetPlan({ leafBudgets: { a: { usd: 1.3, promptTokens: 250000 }, b: { usd: 1.3, promptTokens: 250000 } }, selfReviewBudget: { usd: 1.4 }, opts: { budgetPerLeaf: 0.6, model: 'sonnet', maxTotalUsd: 3.9, concurrency: 4 } });
-  assert.match(cr.budgetShortfall(plan), /needs 4\.00 USD for 3 calls .*--max-total-usd is 3\.90 USD/);
+  assert.match(cr.budgetShortfall(plan), /needs 4\.00 USD expected for 3 calls .*--max-total-usd is 3\.90 USD/);
   assert.equal(cr.budgetShortfall({ ...plan, maxTotalUsd: 4 }), null);
 });
 
@@ -387,4 +387,20 @@ test('H7: pool with warmFirst runs the first item alone, then the rest concurren
   assert.deepEqual(out, [0, 10, 20, 30, 40]);
   assert.deepEqual(events.slice(0, 2), ['start 0', 'end 0'], 'the first item finishes before any other starts');
   assert.equal(maxAfterFirst, 3, 'the rest still run with the concurrency limit');
+});
+
+test('cache-aware budget (6.0.4 H7): the plan expects the shared head read after the first call', () => {
+  // 250k-token prompts whose first 240k tokens are the shared head.
+  const promptBytes = 250000 * 2.2, headBytes = 240000 * 2.2;
+  const b = cr.callBudget({ promptBytes, model: 'sonnet', floor: 0.6, headBytes });
+  assert.ok(b.usd > 1.2, 'the cap still assumes no cache');
+  assert.ok(b.warmUsd < b.usd / 3, `warm ${b.warmUsd} is far below the cap ${b.usd}`);
+  assert.ok(b.warmUsd > 0, 'the warm estimate is an expectation, not a cap: no floor');
+  const leafBudgets = Object.fromEntries(Array.from({ length: 19 }, (_, i) => [`l${i}`, b]));
+  const plan = cr.budgetPlan({ leafBudgets, selfReviewBudget: b, opts: { budgetPerLeaf: 0.6, model: 'sonnet', maxTotalUsd: 15, concurrency: 4 } });
+  assert.equal(plan.expectedUsd, Math.round((b.usd + 19 * b.warmUsd) * 100) / 100);
+  assert.ok(plan.expectedUsd < plan.upperBoundUsd / 2);
+  assert.equal(cr.budgetShortfall(plan), null, 'a total above the expected cost is not refused');
+  assert.match(cr.budgetShortfall({ ...plan, maxTotalUsd: 1 }), /expected .*worst case without cache/);
+  assert.match(cr.budgetShortfall({ ...plan, expectedUsd: 0.5, maxTotalUsd: 1 }), /needs 1\.\d\d USD/, 'the total must hold one full-cap call');
 });
