@@ -358,7 +358,7 @@ test('composed super report passes the real Validate-FindingsReport.ps1 with an 
 
 // 6.0.4 (H7): every call of one review shares the same prompt head (contracts + sources), so the
 // prompt cache serves it to every call after the first.
-test('H7: leaf and self-review prompts start with the same head, which holds every source', () => {
+test('H7c: the shared head holds every source and goes to the system prompt; prompts carry only their own part', () => {
   const contracts = { read: 'READ contract', doLeaf: 'DO contract' };
   const ctx = { bcVersion: 28, countries: null, layers: ['microsoft'], appJsons: ['App/app.json'] };
   const sourcePaths = ['App/a.al', 'App/b.al'];
@@ -368,10 +368,16 @@ test('H7: leaf and self-review prompts start with the same head, which holds eve
   const a = cr.leafPrompt({ ...base, leaf: { id: 'al-ui-review', path: 'x/ui.md', version: 1 }, leafText: 'UI leaf', catalogs: { ui: { files: [] } } });
   const b = cr.leafPrompt({ ...base, leaf: { id: 'al-security-review', path: 'x/sec.md', version: 2 }, leafText: 'Security leaf', catalogs: { security: { files: [] } }, retryNote: 'bad json' });
   const s = cr.selfReviewPrompt({ contracts, superText: '### Agent self-review pass\nx\n### Suggested-code guidance\ny\n### Summary and rollup', project: '/p', bcq: '/bcq', sourcePaths, sources, accepted: [], retrieved: [], retryNote: null });
-  for (const p of [a, b, s]) assert.ok(p.startsWith(head), 'prompt starts with the shared head');
   assert.ok(head.includes('codeunit 50100 A') && head.includes('codeunit 50101 B'), 'the head holds every source');
-  for (const p of [a, b, s]) assert.equal(p.split('--- BEGIN SOURCE App/a.al').length - 1, 1, 'sources appear once, in the head');
   assert.ok(!head.includes('al-ui-review') && !head.includes('Security leaf'), 'nothing leaf-specific in the head');
+  for (const p of [a, b, s]) {
+    assert.ok(!p.includes('--- BEGIN SOURCE'), 'sources are not repeated in the user message');
+    assert.ok(p.includes('system prompt'), 'the prompt points at the SOURCES block in the system prompt');
+  }
+  const args = cr.claudeArgs({ model: 'sonnet', budget: 1, project: '/p', bcq: '/bcq', headFile: '/run/_host/shared-head.txt' });
+  assert.equal(args[args.indexOf('--append-system-prompt-file') + 1], '/run/_host/shared-head.txt');
+  assert.ok(args.includes('--exclude-dynamic-system-prompt-sections'));
+  assert.ok(!cr.claudeArgs({ model: 'sonnet', budget: 1, project: '/p', bcq: '/bcq' }).includes('--append-system-prompt-file'));
 });
 
 test('H7: pool with warmFirst runs the first item alone, then the rest concurrently', async () => {

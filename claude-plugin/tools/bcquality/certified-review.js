@@ -545,6 +545,10 @@ function sharedPreamble(contracts) {
 // cache instead of writing it again. Fase 8 measured the shared system prompt (4,119 tokens) already
 // read across separate `claude -p` processes; the sources (~210k tokens) sat after the leaf text and
 // were written again by each of the 20 calls (~98 % of the cache writes).
+// H7c: the cache is reused only at cache breakpoints. `claude -p` sets one at the end of the system
+// prompt and one at the end of the conversation, so a head inside the user message was never reused
+// by another call (Pleo measurement: every leaf wrote ~256k tokens again). The head now goes to the
+// system prompt through --append-system-prompt-file; the user message carries only the leaf's part.
 function sharedHead({ contracts, project, sourcePaths, sources }) {
   return [
     sharedPreamble(contracts),
@@ -560,8 +564,6 @@ function sharedHead({ contracts, project, sourcePaths, sources }) {
 function leafPrompt({ contracts, leaf, leafText, catalogs, ctx, project, bcq, sourcePaths, sources, retryNote }) {
   const bcqFs = toPosix(bcq);
   return [
-    sharedHead({ contracts, project, sourcePaths, sources }),
-    '',
     `=== BEGIN LEAF SKILL ${leaf.path} (id ${leaf.id}, version ${leaf.version}) ===`, leafText, '=== END LEAF SKILL ===',
     '',
     '=== TASK ===',
@@ -576,7 +578,7 @@ function leafPrompt({ contracts, leaf, leafText, catalogs, ctx, project, bcq, so
     'Host constraints for this invocation (they implement READ and DO in this context; they do not relax them):',
     `1. Catalog: the host already ran READ's bounded catalog retrieval (tools/Search-Knowledge.ps1 with -Technologies al${ctx.bcVersion ? ' -BCVersion ' + ctx.bcVersion : ''}, every page consumed until \`complete\` is true) for your domain(s). The complete catalog is below. It is your catalog snapshot: apply your Relevance and Worklist to it and copy every cited path verbatim from it. PowerShell helpers are not available to you.`,
     `2. Article bodies: open each worklisted article with the Read tool at \`${bcqFs}/<exact catalog path>\`, with no offset and no limit, so the whole file is read through EOF (READ's native bounded read). Only articles you opened that way count as retrieved; the host records them from your tool calls and the acceptance gate rejects any reference you did not open in full. Read a sibling .good.al/.bad.al sample only when your leaf asks for it.`,
-    '3. Sources: the final-file snapshot of every in-scope source file is embedded above (SOURCES block) with 1-based line numbers (the `N| ` prefix is not part of the file). You may Read the same files under the project root. Every `location.file` MUST be one of the in-scope paths exactly as written above; `line` and any range MUST be final-file line numbers; when a range is present, `start-line` MUST equal `line`.',
+    '3. Sources: the final-file snapshot of every in-scope source file is embedded in the system prompt (SOURCES block) with 1-based line numbers (the `N| ` prefix is not part of the file). You may Read the same files under the project root. Every `location.file` MUST be one of the in-scope paths exactly as written above; `line` and any range MUST be final-file line numbers; when a range is present, `start-line` MUST equal `line`.',
     "4. Do not read the project's `.claude` folder or anything outside the in-scope sources, app.json files and the BCQuality root. You cannot and must not write files.",
     `5. Your final message MUST be exactly one strict JSON findings-report whose \`skill\` is {"id": "${leaf.id}", "version": ${leaf.version}} and nothing else: no prose, no markdown fences. It is a leaf report: no \`sub-results\`, no \`skipped-sub-skills\`, no \`from-sub-skill\`. \`skill\`, \`outcome\`, \`summary\` (counts and coverage), \`findings\` and \`suppressed\` are required for every outcome, including \`not-applicable\` and \`no-knowledge\` (use empty arrays). Every finding sets \`domain\` to the label your leaf's Output section requires. Apply DO's producer pre-emission checklist and reference-integrity gate before answering. The host validates it with tools/Validate-FindingsReport.ps1 -SkillKind leaf against the scope above and the set of articles you opened in full; any defect discards the whole report.`,
     retryNote ? `\nA previous attempt for this leaf was rejected by the host's acceptance gate with: ${retryNote}\nProduce a fresh, complete report that passes the gate. Do not salvage the previous answer.` : '',
@@ -595,13 +597,11 @@ function selfReviewPrompt({ contracts, superText, project, bcq, sourcePaths, sou
   const selfReview = section(superText, '### Agent self-review pass', '### Suggested-code guidance');
   const suggested = section(superText, '### Suggested-code guidance', '### Summary and rollup');
   return [
-    sharedHead({ contracts, project, sourcePaths, sources }),
-    '',
     `=== BEGIN EXCERPT ${SUPER_SKILL_PATH} ===`, selfReview, '', suggested, '=== END EXCERPT ===',
     '',
     '=== TASK ===',
     'Perform ONLY the al-code-review super-skill "Agent self-review pass" (its own final iteration). Every selected leaf has already run in its own isolated context; the host accepted their findings-reports (below, in declared order) and composes the rollup itself. Reason over the cross-cutting concerns and the seams between leaf domains. Emitting zero agent findings is valid when no candidate clears DO\'s precision bar; never pad.',
-    `Scope: these repo-relative source paths under ${toPosix(project)}: ${sourcePaths.map((p) => '`' + p + '`').join(', ')} (embedded above in the SOURCES block).`,
+    `Scope: these repo-relative source paths under ${toPosix(project)}: ${sourcePaths.map((p) => '`' + p + '`').join(', ')} (embedded in the system prompt's SOURCES block).`,
     `Knowledge the leaves loaded (opened in full): ${retrieved.length ? retrieved.map((p) => '`' + p + '`').join(', ') : 'none'}. You may Read any of them at \`${toPosix(bcq)}/<path>\` to validate a candidate.`,
     'Host rules for this step:',
     '1. A candidate already covered by a leaf finding at the same location: drop it (no duplicate).',
@@ -723,7 +723,8 @@ function neutralSettings(project) {
 
 const ruleAbs = (p) => { const s = toPosix(path.resolve(p)); return /^[A-Za-z]:\//.test(s) ? '//' + s[0].toLowerCase() + s.slice(2) : s; };
 
-function claudeArgs({ model, budget, project, bcq }) {
+function claudeArgs({ model, budget, project, bcq, headFile }) {
+  const head = headFile ? ['--append-system-prompt-file', headFile, '--exclude-dynamic-system-prompt-sections'] : [];
   return [
     '-p', '--model', model, '--output-format', 'stream-json', '--verbose', '--max-budget-usd', String(budget),
     '--setting-sources', 'project,local', '--settings', JSON.stringify(neutralSettings(project)),
@@ -732,6 +733,7 @@ function claudeArgs({ model, budget, project, bcq }) {
     '--tools', 'Read,Grep,Glob', '--allowedTools', 'Read', 'Grep', 'Glob',
     '--disallowedTools', `Read(${ruleAbs(path.join(project, '.claude'))}/**)`, 'Write', 'Edit', 'Bash', 'PowerShell', 'Agent', 'Task', 'Skill', 'WebFetch', 'WebSearch',
     '--no-session-persistence',
+    ...head,
   ];
 }
 
@@ -761,14 +763,14 @@ function addTokens(a, b) { for (const k of TOKEN_KEYS) a[k] += (b && b[k]) || 0;
 const tokensText = (t) => `tokens in ${t.input} / cache-write ${t.cacheWrite} / cache-read ${t.cacheRead} / out ${t.output}`;
 
 /** One neutral `claude -p` call; raw stream saved immutably in `dir`. */
-function runClaude({ dir, prompt, model, budget, project, bcq }) {
+function runClaude({ dir, prompt, model, budget, project, bcq, headFile }) {
   fs.mkdirSync(dir, { recursive: true });
   writeImmutable(path.join(dir, 'prompt.txt'), prompt);
   const started = Date.now();
   return new Promise((resolve) => {
     const env = { ...process.env, ENABLE_CLAUDEAI_MCP_SERVERS: 'false' };
     delete env.CLAUDECODE;
-    const child = spawn('claude', claudeArgs({ model, budget, project, bcq }), { cwd: project, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const child = spawn('claude', claudeArgs({ model, budget, project, bcq, headFile }), { cwd: project, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     const out = [];
     const err = [];
     let timedOut = false;
@@ -943,8 +945,10 @@ async function main(argv) {
   const sources = sourceBlock(opts.project, sourcePaths);
   const superText = readText(path.join(bcq, SUPER_SKILL_PATH));
   const leafPromptFor = (leaf, retryNote = null) => leafPrompt({ contracts, leaf, leafText: leaf.text, catalogs: Object.fromEntries(leaf.domains.map((d) => [d, catalogs[d]])), ctx, project: opts.project, bcq, sourcePaths, sources, retryNote });
-  const headBytes = Buffer.byteLength(sharedHead({ contracts, project: opts.project, sourcePaths, sources }), 'utf8');
-  const budgetFor = (prompt) => callBudget({ promptBytes: Buffer.byteLength(prompt, 'utf8'), model: opts.model, floor: opts.budgetPerLeaf, headBytes });
+  const head = sharedHead({ contracts, project: opts.project, sourcePaths, sources });
+  const headBytes = Buffer.byteLength(head, 'utf8');
+  // Each call sends the head (system prompt) plus its own user message.
+  const budgetFor = (prompt) => callBudget({ promptBytes: headBytes + Buffer.byteLength(prompt, 'utf8'), model: opts.model, floor: opts.budgetPerLeaf, headBytes });
   const leafBudgets = Object.fromEntries(leaves.map((l) => [l.id, budgetFor(leafPromptFor(l))]));
   // The self-review prompt also carries the accepted leaf reports: 4 KB each is allowed for them here.
   const selfReviewBudget = budgetFor(selfReviewPrompt({ contracts, superText, project: opts.project, bcq, sourcePaths, sources, accepted: [], retrieved: [], retryNote: null }) + ' '.repeat(4096 * leaves.length));
@@ -961,6 +965,10 @@ async function main(argv) {
     try { fs.rmSync(tmpHost, { recursive: true, force: true }); } catch { /* ignore */ }
     return 0;
   }
+
+  // H7c: one shared head per run, sent as the system prompt of every call (kept as evidence).
+  const headFile = path.join(hostDir, 'shared-head.txt');
+  writeImmutable(headFile, head);
 
   // 6.0.4 (H2): a total that cannot pay for every call is refused before any model call. The factory
   // passes what is left of its run as --max-total-usd; Pleo spent 12.44 USD on a review that could
@@ -1019,7 +1027,7 @@ async function main(argv) {
       }
       rec.attempts = attempt;
       const dir = path.join(leafDir, `attempt-${attempt}-${crypto.randomUUID()}`);
-      const run = await runClaude({ dir, prompt, model: opts.model, budget: cap, project: opts.project, bcq });
+      const run = await runClaude({ dir, prompt, model: opts.model, budget: cap, project: opts.project, bcq, headFile });
       release(expect, run.cost);
       rec.cost_usd += run.cost; addTokens(rec.tokens, run.tokens); rec.seconds = Math.round((rec.seconds + run.seconds) * 10) / 10;
       const detail = { attempt, dir: toPosix(path.relative(runRoot, dir)), exit: run.code, subtype: run.result && run.result.subtype, budget_usd: cap, cost_usd: run.cost, tokens: run.tokens, seconds: run.seconds };
@@ -1114,7 +1122,7 @@ async function main(argv) {
       if (!reserve(cap, !!(next && next.raised), expect)) { selfReview.reason = next && next.raised ? `the retry at a raised cap of ${cap} USD does not fit the ${opts.maxTotalUsd} USD total` : 'total budget cap reached before the self-review'; break; }
       selfReview.attempts = attempt;
       const dir = path.join(runRoot, '_self-review', `attempt-${attempt}-${crypto.randomUUID()}`);
-      const run = await runClaude({ dir, prompt, model: opts.model, budget: cap, project: opts.project, bcq });
+      const run = await runClaude({ dir, prompt, model: opts.model, budget: cap, project: opts.project, bcq, headFile });
       release(expect, run.cost);
       selfReview.cost_usd += run.cost; addTokens(selfReview.tokens, run.tokens); selfReview.seconds = Math.round((selfReview.seconds + run.seconds) * 10) / 10;
       next = retryCap({ subtype: run.result && run.result.subtype, cap });
