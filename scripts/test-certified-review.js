@@ -296,6 +296,19 @@ test('budget shortfall (6.0.4 H2): a total that cannot pay every call once is re
   assert.equal(cr.budgetShortfall({ ...plan, maxTotalUsd: 4 }), null);
 });
 
+test('token totals (6.0.4 H6): from each call\'s modelUsage, summed over models and attempts', () => {
+  const result = { type: 'result', subtype: 'success', total_cost_usd: 0.924, modelUsage: {
+    'claude-sonnet-5-5': { inputTokens: 4, outputTokens: 4119, cacheReadInputTokens: 221759, cacheCreationInputTokens: 215152, thinkingTokens: 2000, costUSD: 0.92 },
+    'claude-haiku-4-5': { inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0.004 } } };
+  const t = cr.usageTokens(result);
+  assert.deepEqual(t, { input: 14, cacheWrite: 215152, cacheRead: 221759, output: 4124, thinking: 2000 });
+  assert.deepEqual(cr.usageTokens({ usage: { input_tokens: 1, cache_creation_input_tokens: 2, cache_read_input_tokens: 3, output_tokens: 4 } }), { input: 1, cacheWrite: 2, cacheRead: 3, output: 4, thinking: 0 });
+  assert.deepEqual(cr.usageTokens(null), { input: 0, cacheWrite: 0, cacheRead: 0, output: 0, thinking: 0 });
+  const sum = cr.addTokens(cr.addTokens(cr.usageTokens(null), t), t);
+  assert.equal(sum.cacheWrite, 430304);
+  assert.equal(cr.tokensText(sum), 'tokens in 28 / cache-write 430304 / cache-read 443518 / out 8248');
+});
+
 test('DO excerpt for leaves keeps the findings contract and drops composition', () => {
   const doText = '# DO\n## Findings-report contract\nA\n## Development-guidance-report contract\nB\n## Composition (super-skills)\nC\n## Worked example\nD\n';
   const out = cr.doForLeaf(doText);

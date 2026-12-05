@@ -702,6 +702,26 @@ function writeImmutable(file, data) {
   try { fs.chmodSync(file, 0o444); } catch { /* best effort */ }
 }
 
+// 6.0.4 (H6): token counts per call, from the result event's modelUsage (every model the call used).
+const TOKEN_KEYS = ['input', 'cacheWrite', 'cacheRead', 'output', 'thinking'];
+const noTokens = () => Object.fromEntries(TOKEN_KEYS.map((k) => [k, 0]));
+function usageTokens(result) {
+  const t = noTokens();
+  const models = result && result.modelUsage && typeof result.modelUsage === 'object' ? Object.values(result.modelUsage) : [];
+  if (models.length) {
+    for (const m of models) {
+      t.input += m.inputTokens || 0; t.cacheWrite += m.cacheCreationInputTokens || 0; t.cacheRead += m.cacheReadInputTokens || 0;
+      t.output += m.outputTokens || 0; t.thinking += m.thinkingTokens || 0;
+    }
+  } else if (result && result.usage) {
+    const u = result.usage;
+    t.input = u.input_tokens || 0; t.cacheWrite = u.cache_creation_input_tokens || 0; t.cacheRead = u.cache_read_input_tokens || 0; t.output = u.output_tokens || 0;
+  }
+  return t;
+}
+function addTokens(a, b) { for (const k of TOKEN_KEYS) a[k] += (b && b[k]) || 0; return a; }
+const tokensText = (t) => `tokens in ${t.input} / cache-write ${t.cacheWrite} / cache-read ${t.cacheRead} / out ${t.output}`;
+
 /** One neutral `claude -p` call; raw stream saved immutably in `dir`. */
 function runClaude({ dir, prompt, model, budget, project, bcq }) {
   fs.mkdirSync(dir, { recursive: true });
@@ -728,7 +748,7 @@ function runClaude({ dir, prompt, model, budget, project, bcq }) {
       const result = [...events].reverse().find((e) => e.type === 'result') || null;
       const text = result && typeof result.result === 'string' ? result.result : '';
       writeImmutable(path.join(dir, 'raw-return.txt'), text);
-      resolve({ code, timedOut, events, result, text, cost: (result && result.total_cost_usd) || 0, seconds: Math.round((Date.now() - started) / 100) / 10, stderr });
+      resolve({ code, timedOut, events, result, text, cost: (result && result.total_cost_usd) || 0, tokens: usageTokens(result), seconds: Math.round((Date.now() - started) / 100) / 10, stderr });
     });
     child.stdin.on('error', () => {});
     child.stdin.end(prompt);
@@ -935,7 +955,7 @@ async function main(argv) {
   const retrievedUnion = new Set();
 
   const runLeaf = async (leaf) => {
-    const rec = { id: leaf.id, version: leaf.version, outcome: null, attempts: 0, cost_usd: 0, seconds: 0, attemptsDetail: [] };
+    const rec = { id: leaf.id, version: leaf.version, outcome: null, attempts: 0, cost_usd: 0, tokens: noTokens(), seconds: 0, attemptsDetail: [] };
     const leafDir = path.join(runRoot, leaf.id);
     let retryNote = null;
     let next = null;   // retryCap of the previous attempt
@@ -951,8 +971,8 @@ async function main(argv) {
       const dir = path.join(leafDir, `attempt-${attempt}-${crypto.randomUUID()}`);
       const run = await runClaude({ dir, prompt, model: opts.model, budget: cap, project: opts.project, bcq });
       release(cap, run.cost);
-      rec.cost_usd += run.cost; rec.seconds = Math.round((rec.seconds + run.seconds) * 10) / 10;
-      const detail = { attempt, dir: toPosix(path.relative(runRoot, dir)), exit: run.code, subtype: run.result && run.result.subtype, budget_usd: cap, cost_usd: run.cost, seconds: run.seconds };
+      rec.cost_usd += run.cost; addTokens(rec.tokens, run.tokens); rec.seconds = Math.round((rec.seconds + run.seconds) * 10) / 10;
+      const detail = { attempt, dir: toPosix(path.relative(runRoot, dir)), exit: run.code, subtype: run.result && run.result.subtype, budget_usd: cap, cost_usd: run.cost, tokens: run.tokens, seconds: run.seconds };
       rec.attemptsDetail.push(detail);
       const retrieved = retrievedArticles(run.events, bcq);
       detail.retrieved = retrieved;
@@ -1028,7 +1048,7 @@ async function main(argv) {
   // 6. Agent self-review pass (model work), only when every selected leaf returned and none failed.
   const missingIds = leaves.filter((l) => !accepted[l.id]).map((l) => l.id);
   const anyFailed = leafRecords.some((r) => r.outcome === 'failed' || r.outcome === 'partial');
-  let selfReview = { status: 'not-performed', reason: null, cost_usd: 0, seconds: 0, attempts: 0 };
+  let selfReview = { status: 'not-performed', reason: null, cost_usd: 0, tokens: noTokens(), seconds: 0, attempts: 0 };
   let agentFindings = [];
   if (missingIds.length) selfReview.reason = 'forbidden while selected leaves are missing (al-code-review Execution discipline)';
   else if (anyFailed) selfReview.reason = 'skipped: a leaf failed, so the composition cannot be certified';
@@ -1044,7 +1064,7 @@ async function main(argv) {
       const dir = path.join(runRoot, '_self-review', `attempt-${attempt}-${crypto.randomUUID()}`);
       const run = await runClaude({ dir, prompt, model: opts.model, budget: cap, project: opts.project, bcq });
       release(cap, run.cost);
-      selfReview.cost_usd += run.cost; selfReview.seconds = Math.round((selfReview.seconds + run.seconds) * 10) / 10;
+      selfReview.cost_usd += run.cost; addTokens(selfReview.tokens, run.tokens); selfReview.seconds = Math.round((selfReview.seconds + run.seconds) * 10) / 10;
       next = retryCap({ subtype: run.result && run.result.subtype, cap });
       if (!run.result || run.result.subtype !== 'success') { note = `claude -p did not finish successfully (${(run.result && run.result.subtype) || 'exit ' + run.code})`; continue; }
       const ext = extractJson(run.text);
@@ -1076,11 +1096,12 @@ async function main(argv) {
   // 8. Verdict.
   const decision = decideVerdict({ report, validator, leaves: leafRecords, missing, selfReview });
   const total = Math.round((spent) * 10000) / 10000;
+  const tokens = [...leafRecords.map((r) => r.tokens), selfReview.tokens].reduce(addTokens, noTokens());
   const verdict = {
     verdict: decision.verdict, reasons: decision.reasons,
     report: toPosix(reportPath), run_dir: toPosix(runRoot), outcome: report.outcome, counts: report.summary.counts, coverage: report.summary.coverage,
-    leaves: leafRecords.map((r) => ({ id: r.id, outcome: r.outcome, attempts: r.attempts, cost_usd: Math.round(r.cost_usd * 10000) / 10000, seconds: Math.round(r.seconds), findings: r.findings ?? 0, error: r.error, ...(r.retrySkipped ? { retry_skipped: r.retrySkipped } : {}), attempts_detail: r.attemptsDetail })),
-    self_review: selfReview, total_cost_usd: total, budget: plan.budget, budget_stop: budgetStop,
+    leaves: leafRecords.map((r) => ({ id: r.id, outcome: r.outcome, attempts: r.attempts, cost_usd: Math.round(r.cost_usd * 10000) / 10000, seconds: Math.round(r.seconds), tokens: r.tokens, findings: r.findings ?? 0, error: r.error, ...(r.retrySkipped ? { retry_skipped: r.retrySkipped } : {}), attempts_detail: r.attemptsDetail })),
+    self_review: selfReview, total_cost_usd: total, tokens, calls: leafRecords.reduce((n, r) => n + r.attempts, 0) + selfReview.attempts, budget: plan.budget, budget_stop: budgetStop,
     bcquality_version: prov.version, bcquality_root: toPosix(bcq), model: opts.model, source_paths: sourcePaths, task_context: plan.taskContext,
     validator_output: validator.ok ? 'PASS' : `FAIL: ${validator.error}`,
     retrieved_articles: [...retrievedUnion].sort(),
@@ -1088,7 +1109,7 @@ async function main(argv) {
   const verdictPath = path.join(opts.out, `bcquality-certified-${ts}.verdict.json`);
   writeImmutable(verdictPath, JSON.stringify(verdict, null, 2));
   const c = report.summary.counts;
-  console.log(`BCQuality certified review: ${decision.verdict} | outcome ${report.outcome} | ${leafRecords.filter((r) => r.outcome && !['failed', 'not-invoked'].includes(r.outcome)).length}/${leaves.length} leaves accepted | findings B${c.blocker}/M${c.major}/m${c.minor}/i${c.info} | validator ${validator.ok ? 'PASS' : 'FAIL'} | ${total.toFixed(2)} USD | ${toPosix(verdictPath)}`);
+  console.log(`BCQuality certified review: ${decision.verdict} | outcome ${report.outcome} | ${leafRecords.filter((r) => r.outcome && !['failed', 'not-invoked'].includes(r.outcome)).length}/${leaves.length} leaves accepted | findings B${c.blocker}/M${c.major}/m${c.minor}/i${c.info} | validator ${validator.ok ? 'PASS' : 'FAIL'} | ${tokensText(tokens)} | ${total.toFixed(2)} USD | ${toPosix(verdictPath)}`);
   return decision.verdict === 'certified' ? 0 : 1;
 }
 
@@ -1096,7 +1117,7 @@ module.exports = {
   parseArgs, parsePathsOption, normalizeSourcePaths, gitSourcePaths, resolveSourcePaths, splitLines, parseWorklist, buildExpectedComposition,
   leafDomains, mergeCatalogPages, validatorCodes, extractJson, normalizeRanges, retrievedArticles, coverageEvidenceError, failedLeafResult, deriveSuperOutcome,
   composeSuperReport, checkAgentFindings, decideVerdict, doForLeaf, neutralSettings, claudeArgs, validateReport, pwshAvailable, ToolFailure,
-  modelPrices, callBudget, budgetPlan, retryCap, budgetShortfall,
+  modelPrices, callBudget, budgetPlan, retryCap, budgetShortfall, usageTokens, addTokens, tokensText,
 };
 
 if (require.main === module) {

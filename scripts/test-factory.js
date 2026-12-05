@@ -375,6 +375,17 @@ test('6.0.4 (H2): the certified review gets the run budget left; with none left 
   assert.ok(!fs.existsSync(path.join(bin, 'argv.json')));
 });
 
+test('6.0.4 (H6): the certified step records the review\'s token totals next to its USD', async () => {
+  const line = 'BCQuality certified review: certified | outcome completed | 19/19 leaves accepted | findings B0/M2/m8/i0 | validator PASS | tokens in 64 / cache-write 4386746 / cache-read 2751223 / out 34210 | 18.16 USD | x.verdict.json';
+  assert.deepStrictEqual(F.certifiedSpend(line), { usd: 18.16, verdict: 'x.verdict.json', tokens: { input: 64, cacheWrite: 4386746, cacheRead: 2751223, output: 34210 } });
+  const { root } = project();
+  const { run } = await factory(root, script(() => null), { certified: `node -e "console.log('${line.replace('18.16', '2.50')}')"` });
+  assert.strictEqual(run.outcome, 'finished', run.reason);
+  const c = run.steps.find((s) => s.kind === 'certified' && 'cost' in s);
+  assert.strictEqual(c.cost, 2.5);
+  assert.deepStrictEqual(c.tokens, { input: 64, cacheWrite: 4386746, cacheRead: 2751223, output: 34210 });
+});
+
 test('6.0.3: a worktree or a folder outside git stops the run before any role spends money', async () => {
   const { root } = project();
   const wt = path.join(root, '.claude', 'worktrees', 'side');

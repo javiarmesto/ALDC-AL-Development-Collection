@@ -160,6 +160,9 @@ function certifiedSpend(stdout) {
   const line = String(stdout || '').split(/\r?\n/).reverse().find((l) => /^BCQuality certified review:/.test(l)) || '';
   const m = line.match(/\|\s*([0-9]+(?:\.[0-9]+)?)\s*USD\s*\|\s*(\S+\.verdict\.json)?/);
   const out = { usd: m ? Number(m[1]) : 0, verdict: m && m[2] ? m[2] : null };
+  // 6.0.4 (H6): token totals, when the line carries them (`| tokens in 64 / cache-write 4386746 / cache-read 2751223 / out 34210 |`).
+  const t = line.match(/tokens in (\d+) \/ cache-write (\d+) \/ cache-read (\d+) \/ out (\d+)/);
+  if (t) out.tokens = { input: +t[1], cacheWrite: +t[2], cacheRead: +t[3], output: +t[4] };
   const status = (line.match(/^BCQuality certified review:\s*(\S+)/) || [])[1];
   if (status === 'not-run') { out.status = status; out.reason = (line.split('|')[1] || '').trim(); }
   return out;
@@ -441,7 +444,7 @@ async function runFactory(opts) {
         const spend = certifiedSpend(c.stdout);
         const budget = cmd.capped ? { budget: left } : { budget: 'not passed: the command has no {budget} and is not certified-review.js' };
         if (spend.status === 'not-run') note('certified', { result: 'not-run', reason: spend.reason, cost: spend.usd, ...budget, ...(spend.verdict ? { verdict: spend.verdict } : {}) });
-        else note('certified', { result: c.ok ? 'certified' : 'not-certified', cost: spend.usd, ...budget, ...(spend.verdict ? { verdict: spend.verdict } : {}) });
+        else note('certified', { result: c.ok ? 'certified' : 'not-certified', cost: spend.usd, ...(spend.tokens ? { tokens: spend.tokens } : {}), ...budget, ...(spend.verdict ? { verdict: spend.verdict } : {}) });
       }
     } else note('certified', { result: 'not-run', reason: 'no certified command for this host' });
     // 5e. Human sign-off (6.0.4): S3 risk domains with no test run, recorded before the report.
