@@ -14,7 +14,7 @@
 // Usage:
 //   node certified-review.js --project <dir> [--paths <f1,f2|@listfile>] [--base main]
 //     [--concurrency 4] [--budget-per-leaf 0.6] [--max-total-usd 12] [--model sonnet]
-//     [--out <dir>] [--dry-run]
+//     [--out <dir>] [--dry-run]       (--budget-per-leaf is the floor: each call's cap grows with its prompt)
 //   node certified-review.js --project <dir> [same options] --detach   (start in the background)
 //   node certified-review.js --project <dir> --wait <seconds>           (poll for its verdict)
 // Exit: 0 certified, 1 not-certified, 2 still running (--wait), 3 tool failure.
@@ -605,6 +605,51 @@ function selfReviewPrompt({ contracts, superText, project, bcq, sourcePaths, sou
   ].join('\n');
 }
 
+// ---------------------------------------------------------------- per-call budget (6.0.4, H1)
+// Every call carries the whole diff, so its first turn writes the full prompt to the prompt cache
+// before any review. On the 78-file Pleo diff (fase 8) that was ~215k tokens, ~0.9 USD per call with
+// sonnet, and a fixed 0.6 USD cap failed every leaf. Each call's cap is now derived from its own
+// prompt size; --budget-per-leaf is the floor (and the cap when the estimate is lower).
+// Prices are USD per million tokens. Sonnet's fit 40 claude-sonnet-5-5 calls of fase 8 exactly
+// (modelUsage in raw.jsonl); haiku and opus are conservative, and an unknown model is priced as opus.
+const PRICES = {
+  haiku: { cacheWrite: 2, cacheRead: 0.1, output: 5 },
+  sonnet: { cacheWrite: 4, cacheRead: 0.1, output: 10 },
+  opus: { cacheWrite: 10, cacheRead: 0.5, output: 25 },
+};
+const BYTES_PER_TOKEN = 2.2;   // fase 8 measured 2.32 bytes per prompt token (line-numbered AL + catalog JSON)
+const READ_ALLOWANCE = 2;      // prompt-sized cache reads per call; fase-8 calls read about one
+const OUTPUT_ALLOWANCE = 8000; // output tokens per call; the largest fase-8 leaf wrote 4.1k with reasoning
+const BUDGET_MARGIN = 1.1;
+
+function modelPrices(model) {
+  const m = String(model || '').toLowerCase();
+  return PRICES[['haiku', 'sonnet', 'opus'].find((k) => m.includes(k)) || 'opus'];
+}
+
+const usd2 = (n) => Math.round(n * 100) / 100;
+
+/** Cap for one `claude -p` call from its prompt size: never below `floor`. */
+function callBudget({ promptBytes, model, floor }) {
+  const p = modelPrices(model);
+  const promptTokens = Math.ceil(promptBytes / BYTES_PER_TOKEN);
+  const estimate = ((promptTokens * (p.cacheWrite + READ_ALLOWANCE * p.cacheRead) + OUTPUT_ALLOWANCE * p.output) / 1e6) * BUDGET_MARGIN;
+  return { usd: Math.max(floor, Math.ceil(estimate * 100) / 100), promptTokens, estimateUsd: usd2(estimate), floor };
+}
+
+/** The run's budget plan: one cap per leaf and one for the self-review, and the worst cases. */
+function budgetPlan({ leafBudgets, selfReviewBudget, opts }) {
+  const caps = [...Object.values(leafBudgets).map((b) => b.usd), selfReviewBudget.usd];
+  const sum = caps.reduce((s, x) => s + x, 0);
+  return {
+    perCall: opts.budgetPerLeaf, floorPerCall: opts.budgetPerLeaf, model: opts.model, maxTotalUsd: opts.maxTotalUsd, concurrency: opts.concurrency,
+    perLeafUsd: Object.fromEntries(Object.entries(leafBudgets).map(([id, b]) => [id, b.usd])), selfReviewUsd: selfReviewBudget.usd,
+    promptTokens: Math.max(0, ...Object.values(leafBudgets).map((b) => b.promptTokens)),
+    upperBoundUsd: usd2(sum),
+    upperBoundWithRetriesUsd: usd2(sum * 2),
+  };
+}
+
 // ---------------------------------------------------------------- neutral claude -p
 
 function neutralSettings(project) {
@@ -811,22 +856,30 @@ async function main(argv) {
   });
   const allDomains = [...new Set(leaves.flatMap((l) => l.domains))];
 
+  // Catalogs and prompts before the plan (no model call): each call's cap comes from its prompt size (H1).
+  try { catalogs = fetchCatalogs(bcq, indexes.knowledgeIndex, allDomains, ctx.layers, ctx, tmpHost); } catch (e) { console.error(`certified-review: ${e.message}`); return 3; }
+  const contracts = { read: readText(path.join(bcq, 'skills', 'read.md')), doLeaf: doForLeaf(readText(path.join(bcq, 'skills', 'do.md'))) };
+  const sources = sourceBlock(opts.project, sourcePaths);
+  const superText = readText(path.join(bcq, SUPER_SKILL_PATH));
+  const leafPromptFor = (leaf, retryNote = null) => leafPrompt({ contracts, leaf, leafText: leaf.text, catalogs: Object.fromEntries(leaf.domains.map((d) => [d, catalogs[d]])), ctx, project: opts.project, bcq, sourcePaths, sources, retryNote });
+  const budgetFor = (prompt) => callBudget({ promptBytes: Buffer.byteLength(prompt, 'utf8'), model: opts.model, floor: opts.budgetPerLeaf });
+  const leafBudgets = Object.fromEntries(leaves.map((l) => [l.id, budgetFor(leafPromptFor(l))]));
+  // The self-review prompt also carries the accepted leaf reports: 4 KB each is allowed for them here.
+  const selfReviewBudget = budgetFor(selfReviewPrompt({ contracts, superText, project: opts.project, bcq, sourcePaths, sources, accepted: [], retrieved: [], retryNote: null }) + ' '.repeat(4096 * leaves.length));
+
   const plan = {
     project: opts.project, bcquality: { root: bcq, version: prov.version, pwsh: ps }, sourcePaths, base: opts.paths ? null : opts.base,
     taskContext: { bcVersion: ctx.bcVersion, appJsons: ctx.appJsons, enabledLayers: ctx.layers, disabledSkills: ctx.disabled },
     leaves: leaves.map((l) => ({ id: l.id, version: l.version, path: l.path, domains: l.domains })), skipped: expected.skipped,
-    budget: { perCall: opts.budgetPerLeaf, maxTotalUsd: opts.maxTotalUsd, concurrency: opts.concurrency, model: opts.model,
-      upperBoundUsd: Math.round((leaves.length + 1) * opts.budgetPerLeaf * 100) / 100,
-      upperBoundWithRetriesUsd: Math.round((leaves.length * 2 + 2) * opts.budgetPerLeaf * 100) / 100 },
+    budget: budgetPlan({ leafBudgets, selfReviewBudget, opts }),
   };
   if (opts.dryRun) {
     console.log(JSON.stringify(plan, null, 2));
-    console.log(`dry-run: ${sourcePaths.length} source file(s), ${leaves.length} leaf/leaves + 1 self-review call; worst case ${plan.budget.upperBoundUsd} USD without retries, ${plan.budget.upperBoundWithRetriesUsd} USD with one retry each (cap ${opts.maxTotalUsd} USD). Nothing launched.`);
+    console.log(`dry-run: ${sourcePaths.length} source file(s), ${leaves.length} leaf/leaves + 1 self-review call; prompts up to ~${plan.budget.promptTokens} tokens, cap per call ${Math.min(...Object.values(plan.budget.perLeafUsd), plan.budget.selfReviewUsd)}-${Math.max(...Object.values(plan.budget.perLeafUsd), plan.budget.selfReviewUsd)} USD (floor ${opts.budgetPerLeaf}); worst case ${plan.budget.upperBoundUsd} USD without retries, ${plan.budget.upperBoundWithRetriesUsd} USD with retries (cap ${opts.maxTotalUsd} USD). Nothing launched.`);
     try { fs.rmSync(tmpHost, { recursive: true, force: true }); } catch { /* ignore */ }
     return 0;
   }
 
-  try { catalogs = fetchCatalogs(bcq, indexes.knowledgeIndex, allDomains, ctx.layers, ctx, hostDir); } catch (e) { console.error(`certified-review: ${e.message}`); return 3; }
   const expectedPath = path.join(hostDir, 'expected-composition.json');
   const acceptedDir = path.join(hostDir, 'accepted');
   fs.mkdirSync(acceptedDir, { recursive: true });
@@ -834,18 +887,15 @@ async function main(argv) {
   writeExpected();
   fs.writeFileSync(path.join(hostDir, 'plan.json'), JSON.stringify(plan, null, 2));
 
-  const contracts = { read: readText(path.join(bcq, 'skills', 'read.md')), doLeaf: doForLeaf(readText(path.join(bcq, 'skills', 'do.md'))) };
-  const sources = sourceBlock(opts.project, sourcePaths);
-
-  // 4-5. Leaves with budget accounting and the acceptance gate.
+  // 4-5. Leaves with budget accounting and the acceptance gate. A call reserves its own cap.
   let spent = 0;
   let reserved = 0;
   let budgetStop = false;
-  const reserve = () => {
-    if (budgetStop || spent + reserved + opts.budgetPerLeaf > opts.maxTotalUsd + 1e-9) { budgetStop = true; return false; }
-    reserved += opts.budgetPerLeaf; return true;
+  const reserve = (cap) => {
+    if (budgetStop || spent + reserved + cap > opts.maxTotalUsd + 1e-9) { budgetStop = true; return false; }
+    reserved += cap; return true;
   };
-  const release = (cost) => { reserved -= opts.budgetPerLeaf; spent += cost; };
+  const release = (cap, cost) => { reserved -= cap; spent += cost; };
   const accepted = {};
   const leafRecords = [];
   const retrievedUnion = new Set();
@@ -855,14 +905,15 @@ async function main(argv) {
     const leafDir = path.join(runRoot, leaf.id);
     let retryNote = null;
     for (let attempt = 1; attempt <= 2; attempt++) {
-      if (!reserve()) { rec.notInvoked = rec.attempts === 0; break; }
+      const prompt = leafPromptFor(leaf, retryNote);
+      const cap = budgetFor(prompt).usd;
+      if (!reserve(cap)) { rec.notInvoked = rec.attempts === 0; break; }
       rec.attempts = attempt;
       const dir = path.join(leafDir, `attempt-${attempt}-${crypto.randomUUID()}`);
-      const prompt = leafPrompt({ contracts, leaf, leafText: leaf.text, catalogs: Object.fromEntries(leaf.domains.map((d) => [d, catalogs[d]])), ctx, project: opts.project, bcq, sourcePaths, sources, retryNote });
-      const run = await runClaude({ dir, prompt, model: opts.model, budget: opts.budgetPerLeaf, project: opts.project, bcq });
-      release(run.cost);
+      const run = await runClaude({ dir, prompt, model: opts.model, budget: cap, project: opts.project, bcq });
+      release(cap, run.cost);
       rec.cost_usd += run.cost; rec.seconds = Math.round((rec.seconds + run.seconds) * 10) / 10;
-      const detail = { attempt, dir: toPosix(path.relative(runRoot, dir)), exit: run.code, subtype: run.result && run.result.subtype, cost_usd: run.cost, seconds: run.seconds };
+      const detail = { attempt, dir: toPosix(path.relative(runRoot, dir)), exit: run.code, subtype: run.result && run.result.subtype, budget_usd: cap, cost_usd: run.cost, seconds: run.seconds };
       rec.attemptsDetail.push(detail);
       const retrieved = retrievedArticles(run.events, bcq);
       detail.retrieved = retrieved;
@@ -945,12 +996,13 @@ async function main(argv) {
     const acceptedOrdered = leaves.map((l) => accepted[l.id]);
     let note = null;
     for (let attempt = 1; attempt <= 2; attempt++) {
-      if (!reserve()) { selfReview.reason = 'total budget cap reached before the self-review'; break; }
+      const prompt = selfReviewPrompt({ contracts, superText, project: opts.project, bcq, sourcePaths, sources, accepted: acceptedOrdered, retrieved: [...retrievedUnion].sort(), retryNote: note });
+      const cap = budgetFor(prompt).usd;
+      if (!reserve(cap)) { selfReview.reason = 'total budget cap reached before the self-review'; break; }
       selfReview.attempts = attempt;
       const dir = path.join(runRoot, '_self-review', `attempt-${attempt}-${crypto.randomUUID()}`);
-      const prompt = selfReviewPrompt({ contracts, superText: readText(path.join(bcq, SUPER_SKILL_PATH)), project: opts.project, bcq, sourcePaths, sources, accepted: acceptedOrdered, retrieved: [...retrievedUnion].sort(), retryNote: note });
-      const run = await runClaude({ dir, prompt, model: opts.model, budget: opts.budgetPerLeaf, project: opts.project, bcq });
-      release(run.cost);
+      const run = await runClaude({ dir, prompt, model: opts.model, budget: cap, project: opts.project, bcq });
+      release(cap, run.cost);
       selfReview.cost_usd += run.cost; selfReview.seconds = Math.round((selfReview.seconds + run.seconds) * 10) / 10;
       if (!run.result || run.result.subtype !== 'success') { note = `claude -p did not finish successfully (${(run.result && run.result.subtype) || 'exit ' + run.code})`; continue; }
       const ext = extractJson(run.text);
@@ -1002,6 +1054,7 @@ module.exports = {
   parseArgs, parsePathsOption, normalizeSourcePaths, gitSourcePaths, resolveSourcePaths, splitLines, parseWorklist, buildExpectedComposition,
   leafDomains, mergeCatalogPages, validatorCodes, extractJson, normalizeRanges, retrievedArticles, coverageEvidenceError, failedLeafResult, deriveSuperOutcome,
   composeSuperReport, checkAgentFindings, decideVerdict, doForLeaf, neutralSettings, claudeArgs, validateReport, pwshAvailable, ToolFailure,
+  modelPrices, callBudget, budgetPlan,
 };
 
 if (require.main === module) {

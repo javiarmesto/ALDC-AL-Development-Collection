@@ -265,6 +265,23 @@ test('neutral launch: no user CLAUDE.md, plugins disabled, read-only tools, empt
   for (const t of ['Write', 'Edit', 'Bash', 'PowerShell', 'Agent', 'Skill']) assert.ok(a.includes(t), t);
 });
 
+test('per-call budget (6.0.4 H1): the cap grows with the prompt, never below the floor', () => {
+  // Fase 8: 496-547 KB leaf prompts cost 0.84-0.99 USD each with sonnet; a fixed 0.6 cap failed all of them.
+  const big = cr.callBudget({ promptBytes: 546927, model: 'sonnet', floor: 0.6 });
+  assert.ok(big.usd >= 0.99 && big.usd <= 1.4, `cap ${big.usd}`);
+  assert.ok(big.promptTokens > 230000 && big.promptTokens < 260000, `tokens ${big.promptTokens}`);
+  assert.equal(cr.callBudget({ promptBytes: 40000, model: 'sonnet', floor: 0.6 }).usd, 0.6);
+  assert.equal(cr.callBudget({ promptBytes: 546927, model: 'sonnet', floor: 3 }).usd, 3);
+  assert.ok(cr.callBudget({ promptBytes: 546927, model: 'claude-sonnet-5-5', floor: 0.1 }).usd === cr.callBudget({ promptBytes: 546927, model: 'sonnet', floor: 0.1 }).usd);
+  assert.deepEqual(cr.modelPrices('some-new-model'), cr.modelPrices('opus'));
+  assert.ok(cr.callBudget({ promptBytes: 546927, model: 'haiku', floor: 0.1 }).usd < big.usd);
+  const plan = cr.budgetPlan({ leafBudgets: { a: { usd: 1, promptTokens: 10 }, b: { usd: 1.25, promptTokens: 20 } }, selfReviewBudget: { usd: 1.5 }, opts: { budgetPerLeaf: 0.6, model: 'sonnet', maxTotalUsd: 12, concurrency: 4 } });
+  assert.equal(plan.upperBoundUsd, 3.75);
+  assert.deepEqual(plan.perLeafUsd, { a: 1, b: 1.25 });
+  assert.equal(plan.floorPerCall, 0.6);
+  assert.equal(plan.promptTokens, 20);
+});
+
 test('DO excerpt for leaves keeps the findings contract and drops composition', () => {
   const doText = '# DO\n## Findings-report contract\nA\n## Development-guidance-report contract\nB\n## Composition (super-skills)\nC\n## Worked example\nD\n';
   const out = cr.doForLeaf(doText);
