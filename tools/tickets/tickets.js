@@ -99,6 +99,24 @@ function appRanges(project) {
   return out;
 }
 
+/** Rows of a ticket's `## Objects` table: [{ type, id, name, kind }], columns found by header
+ * (`| Type | ID | Name | New / extends |`); id is null when the cell holds no number. */
+function objectRows(text) {
+  const table = (/^##\s*Objects\s*$([\s\S]*?)(?=^##\s|(?![\s\S]))/m.exec(String(text || '')) || [])[1] || '';
+  const rows = table.split(/\r?\n/).filter((l) => /^\s*\|/.test(l))
+    .map((l) => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim()))
+    .filter((cells) => !cells.every((c) => /^:?-+:?$/.test(c) || !c));
+  if (!rows.length) return [];
+  const header = rows[0].map((c) => c.toLowerCase());
+  const hasHeader = header.includes('type');
+  const col = (re, fallback) => { const i = header.findIndex((c) => re.test(c)); return hasHeader && i !== -1 ? i : fallback; };
+  const ci = { type: col(/^type$/, 0), id: col(/^id$/, 1), name: col(/^name$/, 2), kind: col(/new|extends/, 3) };
+  return (hasHeader ? rows.slice(1) : rows).map((cells) => {
+    const m = String(cells[ci.id] || '').match(/\d+/);
+    return { type: cells[ci.type] || '', id: m ? +m[0] : null, name: cells[ci.name] || '', kind: cells[ci.kind] || '' };
+  });
+}
+
 function findCycle(byId) {
   const state = {};
   const stack = [];
@@ -142,9 +160,7 @@ function validate(project, req) {
   // sets, and which lists shared files, has nothing to build in its worktree (eval f6-runner).
   for (const t of tickets) {
     if (!(t.data.shared_files || []).length) continue;
-    const table = (/^##\s*Objects\s*$([\s\S]*?)(?=^##\s|(?![\s\S]))/m.exec(fs.readFileSync(t.file, 'utf8')) || [])[1] || '';
-    const types = table.split(/\r?\n/).filter((l) => /^\s*\|/.test(l)).map((l) => l.split('|')[1].trim())
-      .filter((c) => c && !/^type$/i.test(c) && !/^:?-+:?$/.test(c));
+    const types = objectRows(read(t.file)).map((r) => r.type).filter(Boolean);
     if (types.length && types.every((c) => /permission\s*set/i.test(c)))
       problems.push(`${t.name}: its only objects are permission sets in shared_files, which the integration step writes; drop the ticket and move its criteria to the tickets that need those entries`);
   }
@@ -160,6 +176,20 @@ function validate(project, req) {
       for (const o of owned) if (r.from <= o.to && o.from <= r.to) problems.push(`${t.name}: object_ids ${r.text} overlaps ${o.ticket} (${o.text})`);
       owned.push({ ...r, ticket: t.data.id || t.name });
     });
+  }
+  // 6.0.4 (H4): every object the ticket's Objects table names, new or extended, lies inside its own
+  // object_ids. integrate.js refuses any other ID in the worktree, so a row owned by another ticket
+  // (Pleo: T-03, T-07, T-08 "extends" rows) fails here, before a wave spends money on it. IDs outside
+  // every app.json idRanges belong to the base app or a dependency and are not checked.
+  for (const t of tickets) {
+    const ranges = parseRanges(t.data.object_ids).filter(Boolean);
+    for (const row of objectRows(read(t.file))) {
+      if (row.id == null) continue;
+      if (apps.length && !apps.some((a) => row.id >= a.from && row.id <= a.to)) continue;
+      if (ranges.some((r) => row.id >= r.from && row.id <= r.to)) continue;
+      const other = owned.find((o) => o.ticket !== (t.data.id || t.name) && row.id >= o.from && row.id <= o.to);
+      problems.push(`${t.name}: Objects table row ${[row.type, row.id, row.name].filter(Boolean).join(' ')}${row.kind ? ` (${row.kind})` : ''} is outside its object_ids (${(t.data.object_ids || []).join(', ') || 'none'})${other ? `; ${other.ticket} owns it` : ''}: integration would refuse it. Give the object to this ticket, or move the change to the owner`);
+    }
   }
 
   // Coverage: every criterion in criteria.md closed by some ticket; tickets cite only known criteria.
@@ -252,5 +282,5 @@ function main(argv) {
 }
 
 // Exports first: trace.js requires this module while it runs as a program.
-module.exports = { parseFrontmatter, parseRanges, validate, summary, wave, setStatus, plansRoot, ticketsDir, loadTickets, main };
+module.exports = { parseFrontmatter, parseRanges, objectRows, validate, summary, wave, setStatus, plansRoot, ticketsDir, loadTickets, main };
 if (require.main === module) process.exitCode = main(process.argv);
