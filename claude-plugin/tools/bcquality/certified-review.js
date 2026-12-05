@@ -661,6 +661,13 @@ function budgetPlan({ leafBudgets, selfReviewBudget, opts }) {
   };
 }
 
+/** Why the total cannot pay for every call once (no model call is launched then), or null. */
+function budgetShortfall(budget) {
+  if (budget.maxTotalUsd + 1e-9 >= budget.upperBoundUsd) return null;
+  const calls = Object.keys(budget.perLeafUsd).length + 1;
+  return `needs ${budget.upperBoundUsd.toFixed(2)} USD for ${calls} calls (caps from prompt size, ~${budget.promptTokens} tokens each), --max-total-usd is ${budget.maxTotalUsd.toFixed(2)} USD`;
+}
+
 // ---------------------------------------------------------------- neutral claude -p
 
 function neutralSettings(project) {
@@ -891,6 +898,20 @@ async function main(argv) {
     return 0;
   }
 
+  // 6.0.4 (H2): a total that cannot pay for every call is refused before any model call. The factory
+  // passes what is left of its run as --max-total-usd; Pleo spent 12.44 USD on a review that could
+  // never have certified inside the 7.7 USD left.
+  const short = budgetShortfall(plan.budget);
+  if (short) {
+    fs.mkdirSync(opts.out, { recursive: true });
+    const verdictPath = path.join(opts.out, `bcquality-certified-${ts}.verdict.json`);
+    writeImmutable(verdictPath, JSON.stringify({ verdict: 'not-certified', not_run: true, reasons: [`not run: ${short}`], total_cost_usd: 0, budget: plan.budget,
+      bcquality_version: prov.version, model: opts.model, source_paths: sourcePaths }, null, 2));
+    try { fs.rmSync(runRoot, { recursive: true, force: true }); } catch { /* ignore */ }
+    console.log(`BCQuality certified review: not-run | ${short} | 0.00 USD | ${toPosix(verdictPath)}`);
+    return 1;
+  }
+
   const expectedPath = path.join(hostDir, 'expected-composition.json');
   const acceptedDir = path.join(hostDir, 'accepted');
   fs.mkdirSync(acceptedDir, { recursive: true });
@@ -1075,7 +1096,7 @@ module.exports = {
   parseArgs, parsePathsOption, normalizeSourcePaths, gitSourcePaths, resolveSourcePaths, splitLines, parseWorklist, buildExpectedComposition,
   leafDomains, mergeCatalogPages, validatorCodes, extractJson, normalizeRanges, retrievedArticles, coverageEvidenceError, failedLeafResult, deriveSuperOutcome,
   composeSuperReport, checkAgentFindings, decideVerdict, doForLeaf, neutralSettings, claudeArgs, validateReport, pwshAvailable, ToolFailure,
-  modelPrices, callBudget, budgetPlan, retryCap,
+  modelPrices, callBudget, budgetPlan, retryCap, budgetShortfall,
 };
 
 if (require.main === module) {

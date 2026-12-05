@@ -153,11 +153,29 @@ const P = {
 };
 
 // ── The run ───────────────────────────────────────────────────────────────────────
-/** Cost and verdict file from certified-review.js's summary line (`… | 3.41 USD | <verdict.json>`); 0 when absent. */
+/** Cost and verdict file from certified-review.js's summary line (`… | 3.41 USD | <verdict.json>`); 0 when absent.
+ * 6.0.4 (H2): `status` is the line's first word (certified, not-certified, not-run) and `reason` its second
+ * field when it did not run. */
 function certifiedSpend(stdout) {
   const line = String(stdout || '').split(/\r?\n/).reverse().find((l) => /^BCQuality certified review:/.test(l)) || '';
   const m = line.match(/\|\s*([0-9]+(?:\.[0-9]+)?)\s*USD\s*\|\s*(\S+\.verdict\.json)?/);
-  return { usd: m ? Number(m[1]) : 0, verdict: m && m[2] ? m[2] : null };
+  const out = { usd: m ? Number(m[1]) : 0, verdict: m && m[2] ? m[2] : null };
+  const status = (line.match(/^BCQuality certified review:\s*(\S+)/) || [])[1];
+  if (status === 'not-run') { out.status = status; out.reason = (line.split('|')[1] || '').trim(); }
+  return out;
+}
+
+/** 6.0.4 (H2): the certified command with {base} and the run budget left in it. `{budget}` is replaced by
+ * what is left; a certified-review.js command without it gets `--max-total-usd <left>` (or its own
+ * value, when lower). `capped` is false for any other command, which the run cannot bound. */
+function certifiedCommand(command, { base, left }) {
+  const usd = Math.max(0, left).toFixed(2);
+  const c = command.replaceAll('{base}', base);
+  if (c.includes('{budget}')) return { command: c.replaceAll('{budget}', usd), capped: true };
+  if (!/certified-review\.js/.test(c)) return { command: c, capped: false };
+  const own = c.match(/--max-total-usd(?:\s+|=)([0-9]+(?:\.[0-9]+)?)/);
+  if (own) return { command: c.replace(own[0], `--max-total-usd ${Math.min(+own[1], +usd).toFixed(2)}`), capped: true };
+  return { command: c.replace(/certified-review\.js(["']?)/, `certified-review.js$1 --max-total-usd ${usd}`), capped: true };
 }
 
 async function runFactory(opts) {
@@ -412,10 +430,19 @@ async function runFactory(opts) {
     }
     // 5d. Standards axis last, so the certified verdict covers the final code.
     if (commands.certified) {
-      const c = shell('certified', commands.certified.replaceAll('{base}', base || 'main'));
-      // 6.0.2: the certified review spends model money in its own claude -p calls; count it in the run.
-      const spend = certifiedSpend(c.stdout);
-      note('certified', { result: c.ok ? 'certified' : 'not-certified', cost: spend.usd, ...(spend.verdict ? { verdict: spend.verdict } : {}) });
+      // 6.0.4 (H2): the certified review gets what is left of the run budget as its own total; the run
+      // cap is checked only between steps, and Pleo's certified step spent 12.44 USD of 7.7 left.
+      const left = Math.floor((caps.budgetUsd - spent() - reserved) * 100) / 100;
+      const cmd = certifiedCommand(commands.certified, { base: base || 'main', left });
+      if (left <= 0) note('certified', { result: 'not-run', reason: `no run budget left (${spent().toFixed(2)} of ${caps.budgetUsd} USD spent)` });
+      else {
+        const c = shell('certified', cmd.command);
+        // 6.0.2: the certified review spends model money in its own claude -p calls; count it in the run.
+        const spend = certifiedSpend(c.stdout);
+        const budget = cmd.capped ? { budget: left } : { budget: 'not passed: the command has no {budget} and is not certified-review.js' };
+        if (spend.status === 'not-run') note('certified', { result: 'not-run', reason: spend.reason, cost: spend.usd, ...budget, ...(spend.verdict ? { verdict: spend.verdict } : {}) });
+        else note('certified', { result: c.ok ? 'certified' : 'not-certified', cost: spend.usd, ...budget, ...(spend.verdict ? { verdict: spend.verdict } : {}) });
+      }
     } else note('certified', { result: 'not-run', reason: 'no certified command for this host' });
     // 5e. Human sign-off (6.0.4): S3 risk domains with no test run, recorded before the report.
     run.signoff = signoff(dir, req, run.steps); save();
@@ -460,4 +487,4 @@ async function main(argv) {
 }
 
 if (require.main === module) main(process.argv).then((code) => { process.exitCode = code; });
-module.exports = { signoff, firstError, nativePaths, certifiedSpend, runFactory, sharedEntries, reviewReport, validationReport, gating, Blocked, main };
+module.exports = { signoff, firstError, nativePaths, certifiedSpend, certifiedCommand, runFactory, sharedEntries, reviewReport, validationReport, gating, Blocked, main };

@@ -340,6 +340,41 @@ test('6.0.2: the certified review cost counts in the run total', async () => {
   assert.strictEqual(+run.cost.toFixed(4), +(roles + 2.5).toFixed(4));
 });
 
+test('6.0.4 (H2): the certified review gets the run budget left; with none left it is not launched', async () => {
+  assert.deepStrictEqual(F.certifiedCommand('node "C:/x/certified-review.js" --project . --base {base}', { base: 'abc', left: 7.7 }),
+    { command: 'node "C:/x/certified-review.js" --max-total-usd 7.70 --project . --base abc', capped: true });
+  assert.strictEqual(F.certifiedCommand('node certified-review.js --max-total-usd 30 --base {base}', { base: 'b', left: 7.7 }).command, 'node certified-review.js --max-total-usd 7.70 --base b');
+  assert.strictEqual(F.certifiedCommand('node certified-review.js --max-total-usd 3', { base: 'b', left: 7.7 }).command, 'node certified-review.js --max-total-usd 3.00');
+  assert.deepStrictEqual(F.certifiedCommand('review --total {budget}', { base: 'b', left: 2.5 }), { command: 'review --total 2.50', capped: true });
+  assert.strictEqual(F.certifiedCommand('other-review --base {base}', { base: 'b', left: 2.5 }).capped, false);
+  assert.deepStrictEqual(F.certifiedSpend('BCQuality certified review: not-run | needs 26.07 USD for 20 calls, --max-total-usd is 7.70 USD | 0.00 USD | x.verdict.json'),
+    { usd: 0, verdict: 'x.verdict.json', status: 'not-run', reason: 'needs 26.07 USD for 20 calls, --max-total-usd is 7.70 USD' });
+
+  // A stand-in certified-review.js that records its arguments and answers not-run.
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'aldc-certified-bin-'));
+  const tool = path.join(bin, 'certified-review.js');
+  fs.writeFileSync(tool, `require('fs').writeFileSync(${JSON.stringify(path.join(bin, 'argv.json'))}, JSON.stringify(process.argv.slice(2)));\nconsole.log('BCQuality certified review: not-run | needs 26.07 USD for 20 calls, --max-total-usd is ' + process.argv[process.argv.indexOf('--max-total-usd') + 1] + ' USD | 0.00 USD | v.verdict.json');\nprocess.exitCode = 1;\n`);
+  const { root } = project();
+  const { run } = await factory(root, script(() => null), { certified: `node "${tool}" --base {base}` });
+  assert.strictEqual(run.outcome, 'finished', run.reason);
+  const c = run.steps.find((s) => s.kind === 'certified' && 'budget' in s);
+  const before = run.steps.slice(0, run.steps.indexOf(c)).reduce((n, s) => n + (s.cost || 0), 0);
+  assert.strictEqual(c.budget, Math.floor((15 - before) * 100) / 100);
+  assert.strictEqual(c.result, 'not-run');
+  assert.match(c.reason, /needs 26\.07 USD/);
+  const argv = JSON.parse(fs.readFileSync(path.join(bin, 'argv.json'), 'utf8'));
+  assert.strictEqual(argv[argv.indexOf('--max-total-usd') + 1], c.budget.toFixed(2));
+
+  // No budget left after the validation: the certified command is not launched at all.
+  fs.rmSync(path.join(bin, 'argv.json'));
+  const { root: r2 } = project();
+  const broke = await factory(r2, script((x) => (x.role === 'validator' ? { text: VALIDATION(), cost: 100 } : null)), { certified: `node "${tool}" --base {base}` });
+  const c2 = broke.run.steps.find((s) => s.kind === 'certified');
+  assert.strictEqual(c2.result, 'not-run');
+  assert.match(c2.reason, /no run budget left/);
+  assert.ok(!fs.existsSync(path.join(bin, 'argv.json')));
+});
+
 test('6.0.3: a worktree or a folder outside git stops the run before any role spends money', async () => {
   const { root } = project();
   const wt = path.join(root, '.claude', 'worktrees', 'side');

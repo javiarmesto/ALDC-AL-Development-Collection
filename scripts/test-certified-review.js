@@ -290,6 +290,12 @@ test('retry cap (6.0.4 H3): a call that hit its cap is not retried with the same
   assert.equal(plan.upperBoundWithRetriesUsd, 6, 'one retry each, at twice the cap at worst');
 });
 
+test('budget shortfall (6.0.4 H2): a total that cannot pay every call once is refused before any call', () => {
+  const plan = cr.budgetPlan({ leafBudgets: { a: { usd: 1.3, promptTokens: 250000 }, b: { usd: 1.3, promptTokens: 250000 } }, selfReviewBudget: { usd: 1.4 }, opts: { budgetPerLeaf: 0.6, model: 'sonnet', maxTotalUsd: 3.9, concurrency: 4 } });
+  assert.match(cr.budgetShortfall(plan), /needs 4\.00 USD for 3 calls .*--max-total-usd is 3\.90 USD/);
+  assert.equal(cr.budgetShortfall({ ...plan, maxTotalUsd: 4 }), null);
+});
+
 test('DO excerpt for leaves keeps the findings contract and drops composition', () => {
   const doText = '# DO\n## Findings-report contract\nA\n## Development-guidance-report contract\nB\n## Composition (super-skills)\nC\n## Worked example\nD\n';
   const out = cr.doForLeaf(doText);
