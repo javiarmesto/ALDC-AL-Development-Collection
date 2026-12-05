@@ -637,6 +637,16 @@ function callBudget({ promptBytes, model, floor }) {
   return { usd: Math.max(floor, Math.ceil(estimate * 100) / 100), promptTokens, estimateUsd: usd2(estimate), floor };
 }
 
+/**
+ * Cap for the one retry of a call (6.0.4, H3). A call that stopped at its own cap
+ * (`error_max_budget_usd`) would stop there again: Pleo retried 8 leaves with the same cap and paid
+ * twice for nothing. Its retry gets twice the cap, and the caller skips the retry when that does
+ * not fit the total. Any other failure is retried with the same cap. `raised` says which.
+ */
+function retryCap({ subtype, cap }) {
+  return subtype === 'error_max_budget_usd' ? { usd: usd2(cap * 2), raised: true } : { usd: cap, raised: false };
+}
+
 /** The run's budget plan: one cap per leaf and one for the self-review, and the worst cases. */
 function budgetPlan({ leafBudgets, selfReviewBudget, opts }) {
   const caps = [...Object.values(leafBudgets).map((b) => b.usd), selfReviewBudget.usd];
@@ -646,7 +656,8 @@ function budgetPlan({ leafBudgets, selfReviewBudget, opts }) {
     perLeafUsd: Object.fromEntries(Object.entries(leafBudgets).map(([id, b]) => [id, b.usd])), selfReviewUsd: selfReviewBudget.usd,
     promptTokens: Math.max(0, ...Object.values(leafBudgets).map((b) => b.promptTokens)),
     upperBoundUsd: usd2(sum),
-    upperBoundWithRetriesUsd: usd2(sum * 2),
+    // One retry each, at twice the cap when the first attempt hit it (retryCap).
+    upperBoundWithRetriesUsd: usd2(sum * 3),
   };
 }
 
@@ -891,8 +902,10 @@ async function main(argv) {
   let spent = 0;
   let reserved = 0;
   let budgetStop = false;
-  const reserve = (cap) => {
-    if (budgetStop || spent + reserved + cap > opts.maxTotalUsd + 1e-9) { budgetStop = true; return false; }
+  // A raised-cap retry (H3) that does not fit is skipped without stopping the other calls (soft).
+  const reserve = (cap, soft = false) => {
+    if (budgetStop) return false;
+    if (spent + reserved + cap > opts.maxTotalUsd + 1e-9) { if (!soft) budgetStop = true; return false; }
     reserved += cap; return true;
   };
   const release = (cap, cost) => { reserved -= cap; spent += cost; };
@@ -904,10 +917,15 @@ async function main(argv) {
     const rec = { id: leaf.id, version: leaf.version, outcome: null, attempts: 0, cost_usd: 0, seconds: 0, attemptsDetail: [] };
     const leafDir = path.join(runRoot, leaf.id);
     let retryNote = null;
+    let next = null;   // retryCap of the previous attempt
     for (let attempt = 1; attempt <= 2; attempt++) {
       const prompt = leafPromptFor(leaf, retryNote);
-      const cap = budgetFor(prompt).usd;
-      if (!reserve(cap)) { rec.notInvoked = rec.attempts === 0; break; }
+      const cap = next && next.raised ? next.usd : budgetFor(prompt).usd;
+      if (!reserve(cap, !!(next && next.raised))) {
+        rec.notInvoked = rec.attempts === 0;
+        if (next && next.raised) rec.retrySkipped = `the retry at a raised cap of ${cap} USD does not fit the ${opts.maxTotalUsd} USD total`;
+        break;
+      }
       rec.attempts = attempt;
       const dir = path.join(leafDir, `attempt-${attempt}-${crypto.randomUUID()}`);
       const run = await runClaude({ dir, prompt, model: opts.model, budget: cap, project: opts.project, bcq });
@@ -961,9 +979,10 @@ async function main(argv) {
         return rec;
       }
       retryNote = gate.error;
+      next = retryCap({ subtype: detail.subtype, cap });
     }
     if (rec.attempts > 0) {
-      const report = failedLeafResult(leaf.id, leaf.version, `host acceptance gate rejected every attempt: ${retryNote}`);
+      const report = failedLeafResult(leaf.id, leaf.version, `host acceptance gate rejected every attempt: ${retryNote}${rec.retrySkipped ? `; no retry: ${rec.retrySkipped}` : ''}`);
       accepted[leaf.id] = report;
       rec.outcome = 'failed'; rec.hostFailed = true; rec.error = retryNote;
       const ap = path.join(acceptedDir, `${leaf.id}.json`);
@@ -995,15 +1014,17 @@ async function main(argv) {
   else {
     const acceptedOrdered = leaves.map((l) => accepted[l.id]);
     let note = null;
+    let next = null;
     for (let attempt = 1; attempt <= 2; attempt++) {
       const prompt = selfReviewPrompt({ contracts, superText, project: opts.project, bcq, sourcePaths, sources, accepted: acceptedOrdered, retrieved: [...retrievedUnion].sort(), retryNote: note });
-      const cap = budgetFor(prompt).usd;
-      if (!reserve(cap)) { selfReview.reason = 'total budget cap reached before the self-review'; break; }
+      const cap = next && next.raised ? next.usd : budgetFor(prompt).usd;
+      if (!reserve(cap, !!(next && next.raised))) { selfReview.reason = next && next.raised ? `the retry at a raised cap of ${cap} USD does not fit the ${opts.maxTotalUsd} USD total` : 'total budget cap reached before the self-review'; break; }
       selfReview.attempts = attempt;
       const dir = path.join(runRoot, '_self-review', `attempt-${attempt}-${crypto.randomUUID()}`);
       const run = await runClaude({ dir, prompt, model: opts.model, budget: cap, project: opts.project, bcq });
       release(cap, run.cost);
       selfReview.cost_usd += run.cost; selfReview.seconds = Math.round((selfReview.seconds + run.seconds) * 10) / 10;
+      next = retryCap({ subtype: run.result && run.result.subtype, cap });
       if (!run.result || run.result.subtype !== 'success') { note = `claude -p did not finish successfully (${(run.result && run.result.subtype) || 'exit ' + run.code})`; continue; }
       const ext = extractJson(run.text);
       if (!ext || !Array.isArray(ext.value['agent-findings'])) { note = 'final message is not a JSON object with an agent-findings array'; continue; }
@@ -1037,7 +1058,7 @@ async function main(argv) {
   const verdict = {
     verdict: decision.verdict, reasons: decision.reasons,
     report: toPosix(reportPath), run_dir: toPosix(runRoot), outcome: report.outcome, counts: report.summary.counts, coverage: report.summary.coverage,
-    leaves: leafRecords.map((r) => ({ id: r.id, outcome: r.outcome, attempts: r.attempts, cost_usd: Math.round(r.cost_usd * 10000) / 10000, seconds: Math.round(r.seconds), findings: r.findings ?? 0, error: r.error, attempts_detail: r.attemptsDetail })),
+    leaves: leafRecords.map((r) => ({ id: r.id, outcome: r.outcome, attempts: r.attempts, cost_usd: Math.round(r.cost_usd * 10000) / 10000, seconds: Math.round(r.seconds), findings: r.findings ?? 0, error: r.error, ...(r.retrySkipped ? { retry_skipped: r.retrySkipped } : {}), attempts_detail: r.attemptsDetail })),
     self_review: selfReview, total_cost_usd: total, budget: plan.budget, budget_stop: budgetStop,
     bcquality_version: prov.version, bcquality_root: toPosix(bcq), model: opts.model, source_paths: sourcePaths, task_context: plan.taskContext,
     validator_output: validator.ok ? 'PASS' : `FAIL: ${validator.error}`,
@@ -1054,7 +1075,7 @@ module.exports = {
   parseArgs, parsePathsOption, normalizeSourcePaths, gitSourcePaths, resolveSourcePaths, splitLines, parseWorklist, buildExpectedComposition,
   leafDomains, mergeCatalogPages, validatorCodes, extractJson, normalizeRanges, retrievedArticles, coverageEvidenceError, failedLeafResult, deriveSuperOutcome,
   composeSuperReport, checkAgentFindings, decideVerdict, doForLeaf, neutralSettings, claudeArgs, validateReport, pwshAvailable, ToolFailure,
-  modelPrices, callBudget, budgetPlan,
+  modelPrices, callBudget, budgetPlan, retryCap,
 };
 
 if (require.main === module) {

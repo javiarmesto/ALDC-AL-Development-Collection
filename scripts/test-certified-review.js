@@ -282,6 +282,14 @@ test('per-call budget (6.0.4 H1): the cap grows with the prompt, never below the
   assert.equal(plan.promptTokens, 20);
 });
 
+test('retry cap (6.0.4 H3): a call that hit its cap is not retried with the same cap', () => {
+  assert.deepEqual(cr.retryCap({ subtype: 'error_max_budget_usd', cap: 0.93 }), { usd: 1.86, raised: true });
+  assert.deepEqual(cr.retryCap({ subtype: 'success', cap: 0.93 }), { usd: 0.93, raised: false });
+  assert.deepEqual(cr.retryCap({ subtype: undefined, cap: 0.6 }), { usd: 0.6, raised: false });
+  const plan = cr.budgetPlan({ leafBudgets: { a: { usd: 1, promptTokens: 1 } }, selfReviewBudget: { usd: 1 }, opts: { budgetPerLeaf: 0.6, model: 'sonnet', maxTotalUsd: 12, concurrency: 4 } });
+  assert.equal(plan.upperBoundWithRetriesUsd, 6, 'one retry each, at twice the cap at worst');
+});
+
 test('DO excerpt for leaves keeps the findings contract and drops composition', () => {
   const doText = '# DO\n## Findings-report contract\nA\n## Development-guidance-report contract\nB\n## Composition (super-skills)\nC\n## Worked example\nD\n';
   const out = cr.doForLeaf(doText);
