@@ -1,4 +1,4 @@
-# ALDC factory trigger (phase 5, preview). Copy to .github/workflows/aldc-factory.yml in your AL project.
+# ALDC factory trigger (preview: not yet run on GitHub; the local factory.js is out of preview). Copy to .github/workflows/aldc-factory.yml in your AL project.
 #
 # Labelling an issue `aldc-factory` runs the unattended factory (tools/factory/factory.js) for the
 # requirement the issue names, on a GitHub-hosted runner, and opens a draft PR from aldc/<req>.

@@ -17,6 +17,9 @@ Settles the factory after the fase-7 measurement (credit-hold, sales-commission)
 - **Blocking decisions as a precondition (S1).** Spec template section 8 has a **Material decisions** table (`ID | Decision | Mode | Default | Status`). `trace.js gate <req>` exits 1 while a `hitl` decision is open, has no default and `decisions.md` does not record it. The spec keeps a failing spec in Draft in any mode, and `factory.js` runs the same gate before the researcher, so it blocks before spending. Decisions with a default do not block.
 - A test checks that plugin manifests and both marketplaces agree and that a pinned `ref` is `v<version>`.
 
+### Changed
+- **The local factory is out of preview.** `factory.js` is available, with human review and sign-off. The GitHub issue-label trigger stays in preview until it has run on GitHub.
+
 ### Moved to 6.1
 - A test runner for the factory, the cost of the certified review (a third of each run), and #10, deterministic integration and verify per wave.
 
@@ -36,6 +39,9 @@ Asienta la fábrica tras la medición de la fase 7 (credit-hold y sales-commissi
 - **Lista de firma humana.** Si `<req>.bcq-criteria.json` cita permisos o registro contable y ningún test ha pasado, `factory-run.json` lleva una lista `signoff` (comprobación, objetos, criterios), la línea de resumen la muestra y el informe final la recoge en Not verified. Un run `finished` con elementos ahí está terminado, no firmado.
 - **Las decisiones bloqueantes como requisito previo (S1).** La sección 8 de la plantilla de spec tiene una tabla **Material decisions** (`ID | Decision | Mode | Default | Status`). `trace.js gate <req>` sale con 1 mientras haya una decisión `hitl` abierta, sin valor por defecto y sin anotar en `decisions.md`. La spec se queda en Draft en cualquier modo, y `factory.js` pasa la misma puerta antes del investigador, así que se para antes de gastar. Las decisiones con valor por defecto no bloquean.
 - Un test comprueba que los manifiestos y los dos marketplaces coinciden y que un `ref` fijado es `v<versión>`.
+
+**Cambiado**
+- **La fábrica local deja de ser preview.** `factory.js` está disponible, con revisión y firma humana. El disparo por etiqueta de issue sigue en preview hasta que se ejecute en GitHub.
 
 **Pasa a la 6.1**
 - Un test runner para la fábrica, el coste de la revisión certificada (un tercio de cada run) y la #10, integración y verify deterministas por ola.
