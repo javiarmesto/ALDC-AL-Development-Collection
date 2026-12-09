@@ -31,12 +31,17 @@ delegation contracts, and configurable Conductor autonomy and test execution.
 The Marketplace badge reports the currently published extension version.
 See [what changed in 5.3.0](#what-changed-in-530), [in 5.2.1](#what-changed-in-521), [in 5.2.0](#what-changed-in-520) and the [changelog](CHANGELOG.md).
 
+**ALDC for Claude Code 6.0.4** is available from this repository's plugin marketplace. It
+adds tickets, parallel implementers in worktrees, a four-step final review and the
+unattended local factory (`factory.js`), with human approval of the spec and human review
+of the resulting branch. See [ALDC for Claude Code](#aldc-for-claude-code).
+
 | Channel | Current delivery | Scope |
 | --- | --- | --- |
 | [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=javierarmestogonzalez.al-development-collection) | 5.3.0 (the badge reports the live version) | Copilot Chat extension and packaged toolkit; existing projects adopt new contracts through Update Toolkit. |
 | [Latest GitHub release](https://github.com/javiarmesto/ALDC-AL-Development-Collection/releases/tag/v5.3.0) | v5.3.0 | Tagged source, toolkit archive and VSIX file; a separate delivery from the Marketplace listing. |
 | Source at tag `v5.3.0` | Root package, Copilot catalogs and generated CLI/Codex distributions 5.3.0 | Used from a checkout by the terminal hosts. The npm registry package is not maintained: from a checkout or a local `.tgz`, run `npx --no aldc …`. |
-| [Claude Code edition](claude-plugin/) | 5.3.0 | Maintained independently, with its own agents, hooks, contracts and release evolution. |
+| [Claude Code edition](claude-plugin/) | 6.0.4 (tag `v6.0.4`, plugin marketplace `aldc-marketplace`) | Maintained independently, with its own agents, hooks, contracts, local factory and release evolution. |
 
 Claude Code remains part of ALDC, with a shared engineering foundation and its own
 maintained agents, hooks, contracts and release evolution. Its surface changes are
@@ -124,7 +129,7 @@ its configured path. Existing workspace files remain owned by the project.
 
 Both Chat profiles retain 5.0.4's dependency guidance: resolve only libraries used
 by the planned tests from approved dependencies, declared versions and symbols.
-At 5.2.0, Claude Code stayed on its independently maintained 5.1.1 edition; it is 5.3.0 today.
+At 5.2.0, Claude Code stayed on its independently maintained 5.1.1 edition; it is 6.0.4 today.
 
 ### Use Project Manager in VS Code
 
@@ -266,16 +271,26 @@ before testing. The directory is generated with `npm run sync:copilot-cli`.
 
 ### Claude Code (Plugin)
 
+Requires Claude Code (2.1.278 or later), Node.js 20+, Git and an AL compiler; see the
+[prerequisites](claude-plugin/README.md#prerequisites). Add BCQuality's marketplace first,
+because `aldc` depends on it:
+
 ```bash
-/plugin install aldc
-/aldc:al-initialize
+claude plugin marketplace add microsoft/BCQuality
+claude plugin marketplace add javiarmesto/ALDC-AL-Development-Collection
+claude plugin install aldc@aldc-marketplace
 ```
 
-`al-initialize` copies path-scoped rules to `.claude/rules/`, generates a project `CLAUDE.md`, and configures the workspace.
+Restart Claude Code, then run `/aldc:al-initialize` in your AL project. It copies
+path-scoped rules to `.claude/rules/`, generates a project `CLAUDE.md` and configures the
+workspace. Updating, installing from a clone and cloud sessions are covered in
+[`claude-plugin/README.md`](claude-plugin/README.md#installation).
 
 ### Claude Code (Direct)
 
-Clone this repo and open it with Claude Code. The `.claude/` directory and `CLAUDE.md` are detected automatically.
+Clone this repo and open it with Claude Code. The `.claude/` directory and `CLAUDE.md` are
+detected automatically. This route is for working on ALDC itself; for your AL projects,
+use the plugin.
 
 ---
 
@@ -290,12 +305,11 @@ Clone this repo and open it with Claude Code. The `.claude/` directory and `CLAU
 
 ### Claude Code
 
-1. `/plugin install aldc`
-2. `/aldc:al-initialize`
-3. Call any agent: `@al-architect`, `@al-developer`, `@al-conductor`, `@al-presales`
-4. Or run a workflow: `/aldc:al-spec-create`
-
-See [QUICKSTART.md](docs/framework/QUICKSTART.md) for the full onboarding guide.
+1. Install the plugin (see [Installation](#claude-code-plugin)) and run `/aldc:al-initialize`
+2. Design and specify: `/aldc:architect`, then `/aldc:spec`
+3. Cut the approved spec into tickets: `/aldc:tickets <req>`
+4. Build it: `/aldc:conduct <req>` (guided) or `node tools/factory/factory.js <req>` (unattended)
+5. For a small change: `/aldc:develop`, then `/aldc:review`
 
 ---
 
@@ -499,66 +513,42 @@ The architect analyzes requirements, designs the solution, and recommends the ap
 
 ## ALDC for Claude Code
 
-ALDC is available as a native **Claude Code** integration in two forms:
+The Claude Code edition (`claude-plugin/`, version **6.0.4**) is installed from the
+`aldc-marketplace` plugin marketplace and namespaced as `aldc:*`. It brings
+**aldc-verify** (compile and analyzer brakes) and **bcquality** (Microsoft BCQuality) as
+dependencies. The full guide is [`claude-plugin/README.md`](claude-plugin/README.md).
 
-- **Official Plugin** (`claude-plugin/`) — Install with `/plugin install aldc`, namespaced as `aldc:*`
-- **Direct Integration** (`.claude/`) — Auto-detected when opening the repo in Claude Code
+### What's included
 
-### What's Included
+| Primitive | Contents |
+| --------- | -------- |
+| Agents | `al-architect`, `al-spec-agent`, `al-conductor`, `al-implementer`, `al-reviewer`, `al-researcher`, `al-triage`, `al-knowledge-consultant` |
+| Entry skills | `/aldc:architect`, `/aldc:spec`, `/aldc:tickets`, `/aldc:conduct`, `/aldc:develop`, `/aldc:review`, `/aldc:audit`, `/aldc:triage` |
+| Workflow skills | `/aldc:al-initialize`, `/aldc:al-build`, `/aldc:al-pr-prepare`, `/aldc:al-memory-create`, `/aldc:al-context-create` |
+| Knowledge skills | 12 `skill-*` modules (API, events, pages, permissions, testing, performance and more) |
+| Tools | `tickets.js`, `trace.js`, `integrate.js`, `factory.js`, Doctor |
+| Hooks | SessionStart, PreToolUse, PostToolUse, SubagentStart and Stop |
+| MCP servers | `al-symbols-mcp`, Context7, Microsoft Learn |
 
-| Primitive | Direct (`.claude/`) | Plugin (`aldc:`) | Count |
-| --------- | ------------------- | ---------------- | ----- |
-| Agents | `.claude/agents/` | `agents/` | 9 public + 4 internal |
-| Skills | `.claude/skills/` | `skills/` | 16 knowledge modules + 9 role entries + 10 workflows |
-| Rules | `.claude/rules/` | `rules/` (injected via `al-initialize`) | 9 coding standards |
-| MCP Servers | `.mcp.json` | `.mcp.json` | 3 servers |
-| Hooks | `.claude/settings.json` | `hooks/hooks.json` | 2 reminders (Direct); SessionStart, PreToolUse, PostToolUse and Stop hooks (Plugin) |
-| Instructions | `CLAUDE.md` | `CLAUDE.md` | Agent routing, workflows |
+Pre-sales and Business Central agent building are in the optional `aldc-extras` plugin
+of the same marketplace.
 
-### How It Maps
+### Ways of working
 
-```text
-GitHub Copilot              →  Claude Code (Direct)         →  Claude Code (Plugin)
-──────────────────────────────────────────────────────────────────────────────────────
-agents/*.agent.md           →  .claude/agents/*.md          →  agents/*.md
-skills/*/SKILL.md           →  .claude/skills/*/SKILL.md    →  skills/*/SKILL.md
-instructions/*.md           →  .claude/rules/*.md           →  rules/*.md
-skills/al-*/SKILL.md        →  .claude/skills/ (workflows)  →  skills/ (workflows)
-.github/copilot-instructions.md → CLAUDE.md                 →  plugin.json + CLAUDE.md
-```
+| Mode | Commands | Human gates |
+| --- | --- | --- |
+| Guided, by role | `/aldc:architect` → `/aldc:spec` → `/aldc:tickets` → `/aldc:conduct <req>` | Design, spec, ticket cut, reviews |
+| Direct | `/aldc:develop` → `/aldc:review` | Review of the increment |
+| Read-only | `/aldc:audit`, `/aldc:triage` | None: no code edits |
+| Unattended factory | `node tools/factory/factory.js <req> --project . --host claude --verify "<compile command>"` | Spec approval before; `signoff` list and branch review after |
+| Factory from GitHub (preview) | Issue label `aldc-factory` | Draft PR review |
 
-### Agent Routing (Claude Code)
+The local factory runs one `claude -p` per role (researcher, ticket cutter, one implementer
+per ticket in its own worktree, integrator, reviewers, reporter, retro) under a budget, a
+time limit and a retry cap set outside the model (15 USD, 2 h and 2 retries by default). It
+leaves an integrated, reviewed branch; a person reviews it before merging.
 
-| Agent | Direct | Plugin |
-| ----- | ------ | ------ |
-| Architecture & Design | `@al-architect` | `@aldc:al-architect` |
-| Technical Specification | `@al-spec-agent` | `@aldc:al-spec-agent` |
-| Implementation | `@al-developer` | `@aldc:al-developer` |
-| TDD Orchestration | `@al-conductor` | `@aldc:al-conductor` |
-| Estimation & Scoping | `@al-presales` | `@aldc:al-presales` |
-| Agent Builder | `@al-agent-builder` | `@aldc:al-agent-builder` |
-
-### Workflows (Claude Code)
-
-| Workflow | Direct | Plugin |
-| -------- | ------ | ------ |
-| Create specifications | `/al-spec-create` | `/aldc:al-spec-create` |
-| Build & deploy | `/al-build` | `/aldc:al-build` |
-| Prepare PR | `/al-pr-prepare` | `/aldc:al-pr-prepare` |
-| Session memory | `/al-memory-create` | `/aldc:al-memory-create` |
-| Project context | `/al-context-create` | `/aldc:al-context-create` |
-| Environment setup | `/al-initialize` | `/aldc:al-initialize` |
-
-### Hooks
-
-The Direct integration (`.claude/settings.json`) has two reminder hooks:
-
-- **PostToolUse** (Write/Edit) — Reminds to run tests after file modifications
-- **Stop** — Reminds to verify Skills Evidencing was declared
-
-The plugin ships its own hook set in [`claude-plugin/hooks/hooks.json`](claude-plugin/hooks/hooks.json): SessionStart, PreToolUse, PostToolUse and Stop.
-
-### Plugin User Configuration
+### Plugin user configuration
 
 On first enable, the plugin prompts for optional settings:
 
@@ -673,9 +663,11 @@ ALDC-AL-Development-Collection/
 - Node.js 20+ (for validator)
 
 **Claude Code**
-- Claude Code CLI v1.0.33+
-- AL Language Extension
-- Node.js 20+ (for MCP servers via npx)
+- Claude Code CLI 2.1.278 or later
+- Node.js 20+ and Git
+- An AL compiler: the AL Language extension (`alc.exe`, Windows) or the `al` dotnet tool
+- The BCQuality plugin marketplace (`microsoft/BCQuality`)
+- Optional: Python 3.9+ for Doctor
 
 ---
 

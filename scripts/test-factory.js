@@ -207,6 +207,20 @@ test('a ticket refused at integration is discarded and rebuilt; it blocks after 
   assert.deepStrictEqual(T.summary(r2, 'demo').blocked, ['T-03']);
 });
 
+test('6.0.4 (H5): the same integration refusal twice blocks the ticket at once; the retry prompt carries the refusal', async () => {
+  const { root } = project();
+  const always = script((c) => (c.role === 'implementer' && c.ticket === 'T-03' ? { files: { 'App/src/T-03.Codeunit.al': 'codeunit 50148 "Wrong"\n{\n}\n' } } : null));
+  const { run, calls } = await factory(root, always);   // crew default: retries 2, so 3 tries before 6.0.4
+  assert.strictEqual(run.outcome, 'blocked');
+  assert.match(run.reason, /blocked tickets: T-03/);
+  const t03 = calls.filter((c) => c.role === 'implementer' && c.ticket === 'T-03');
+  assert.deepStrictEqual(t03.map((c) => c.attempt), [1, 2]);
+  assert.doesNotMatch(t03[0].prompt, /refused your previous attempt/);
+  assert.match(t03[1].prompt, /refused your previous attempt[\s\S]*codeunit 50148 is outside the ticket's object_ids/);
+  assert.ok(run.steps.some((s) => s.kind === 'blocked' && s.ticket === 'T-03' && /same integration refusal/.test(s.reason)));
+  assert.match(fs.readFileSync(path.join(root, '.github', 'plans', 'demo', 'tickets', 'T-03.result.md'), 'utf8'), /same problems/);
+});
+
 test('the budget cap stops the run with blocked.md, and a new run resumes without redoing research or the cut', async () => {
   const { root, dir } = project();
   const first = await factory(root, script(), { caps: { budgetUsd: 0.9 } });
@@ -326,6 +340,52 @@ test('6.0.2: the certified review cost counts in the run total', async () => {
   assert.strictEqual(+run.cost.toFixed(4), +(roles + 2.5).toFixed(4));
 });
 
+test('6.0.4 (H2): the certified review gets the run budget left; with none left it is not launched', async () => {
+  assert.deepStrictEqual(F.certifiedCommand('node "C:/x/certified-review.js" --project . --base {base}', { base: 'abc', left: 7.7 }),
+    { command: 'node "C:/x/certified-review.js" --max-total-usd 7.70 --project . --base abc', capped: true });
+  assert.strictEqual(F.certifiedCommand('node certified-review.js --max-total-usd 30 --base {base}', { base: 'b', left: 7.7 }).command, 'node certified-review.js --max-total-usd 7.70 --base b');
+  assert.strictEqual(F.certifiedCommand('node certified-review.js --max-total-usd 3', { base: 'b', left: 7.7 }).command, 'node certified-review.js --max-total-usd 3.00');
+  assert.deepStrictEqual(F.certifiedCommand('review --total {budget}', { base: 'b', left: 2.5 }), { command: 'review --total 2.50', capped: true });
+  assert.strictEqual(F.certifiedCommand('other-review --base {base}', { base: 'b', left: 2.5 }).capped, false);
+  assert.deepStrictEqual(F.certifiedSpend('BCQuality certified review: not-run | needs 26.07 USD for 20 calls, --max-total-usd is 7.70 USD | 0.00 USD | x.verdict.json'),
+    { usd: 0, verdict: 'x.verdict.json', status: 'not-run', reason: 'needs 26.07 USD for 20 calls, --max-total-usd is 7.70 USD' });
+
+  // A stand-in certified-review.js that records its arguments and answers not-run.
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'aldc-certified-bin-'));
+  const tool = path.join(bin, 'certified-review.js');
+  fs.writeFileSync(tool, `require('fs').writeFileSync(${JSON.stringify(path.join(bin, 'argv.json'))}, JSON.stringify(process.argv.slice(2)));\nconsole.log('BCQuality certified review: not-run | needs 26.07 USD for 20 calls, --max-total-usd is ' + process.argv[process.argv.indexOf('--max-total-usd') + 1] + ' USD | 0.00 USD | v.verdict.json');\nprocess.exitCode = 1;\n`);
+  const { root } = project();
+  const { run } = await factory(root, script(() => null), { certified: `node "${tool}" --base {base}` });
+  assert.strictEqual(run.outcome, 'finished', run.reason);
+  const c = run.steps.find((s) => s.kind === 'certified' && 'budget' in s);
+  const before = run.steps.slice(0, run.steps.indexOf(c)).reduce((n, s) => n + (s.cost || 0), 0);
+  assert.strictEqual(c.budget, Math.floor((15 - before) * 100) / 100);
+  assert.strictEqual(c.result, 'not-run');
+  assert.match(c.reason, /needs 26\.07 USD/);
+  const argv = JSON.parse(fs.readFileSync(path.join(bin, 'argv.json'), 'utf8'));
+  assert.strictEqual(argv[argv.indexOf('--max-total-usd') + 1], c.budget.toFixed(2));
+
+  // No budget left after the validation: the certified command is not launched at all.
+  fs.rmSync(path.join(bin, 'argv.json'));
+  const { root: r2 } = project();
+  const broke = await factory(r2, script((x) => (x.role === 'validator' ? { text: VALIDATION(), cost: 100 } : null)), { certified: `node "${tool}" --base {base}` });
+  const c2 = broke.run.steps.find((s) => s.kind === 'certified');
+  assert.strictEqual(c2.result, 'not-run');
+  assert.match(c2.reason, /no run budget left/);
+  assert.ok(!fs.existsSync(path.join(bin, 'argv.json')));
+});
+
+test('6.0.4 (H6): the certified step records the review\'s token totals next to its USD', async () => {
+  const line = 'BCQuality certified review: certified | outcome completed | 19/19 leaves accepted | findings B0/M2/m8/i0 | validator PASS | tokens in 64 / cache-write 4386746 / cache-read 2751223 / out 34210 | 18.16 USD | x.verdict.json';
+  assert.deepStrictEqual(F.certifiedSpend(line), { usd: 18.16, verdict: 'x.verdict.json', tokens: { input: 64, cacheWrite: 4386746, cacheRead: 2751223, output: 34210 } });
+  const { root } = project();
+  const { run } = await factory(root, script(() => null), { certified: `node -e "console.log('${line.replace('18.16', '2.50')}')"` });
+  assert.strictEqual(run.outcome, 'finished', run.reason);
+  const c = run.steps.find((s) => s.kind === 'certified' && 'cost' in s);
+  assert.strictEqual(c.cost, 2.5);
+  assert.deepStrictEqual(c.tokens, { input: 64, cacheWrite: 4386746, cacheRead: 2751223, output: 34210 });
+});
+
 test('6.0.3: a worktree or a folder outside git stops the run before any role spends money', async () => {
   const { root } = project();
   const wt = path.join(root, '.claude', 'worktrees', 'side');
@@ -365,11 +425,108 @@ test('6.0.3: a wave that stays red is kept as a wip commit marked red, with the 
 });
 
 test('6.0.3: Git Bash paths in commands are rewritten for cmd.exe on Windows only', () => {
-  assert.strictEqual(F.nativePaths('node "/c/Users/me/al-verify.js" --l1', 'win32'), 'node "C:/Users/me/al-verify.js" --l1');
-  assert.strictEqual(F.nativePaths('node /d/x.js --out=/e/o', 'win32'), 'node D:/x.js --out=E:/o');
+  const all = () => true;   // 6.0.4: a rewrite needs X:/<first segment> to exist; here it does
+  assert.strictEqual(F.nativePaths('node "/c/Users/me/al-verify.js" --l1', 'win32', all), 'node "C:/Users/me/al-verify.js" --l1');
+  assert.strictEqual(F.nativePaths('node /d/x.js --out=/e/o', 'win32', all), 'node D:/x.js --out=E:/o');
   assert.strictEqual(F.nativePaths('node "/c/Users/me/al-verify.js"', 'linux'), 'node "/c/Users/me/al-verify.js"');
   assert.strictEqual(F.nativePaths('node C:/a.js --l1', 'win32'), 'node C:/a.js --l1');
   assert.strictEqual(F.nativePaths(undefined, 'win32'), undefined);
   assert.strictEqual(F.firstError("node:internal\n  throw err;\nError: Cannot find module 'C:\\c\\Users'\n"), "Error: Cannot find module 'C:\\c\\Users'");
   assert.strictEqual(F.firstError('\n  only line \n'), 'only line');
+});
+
+test('6.0.4: a Validation-Report whose title sits inside the JSON block is read, and the run finishes', async () => {
+  const rows = [{ req: 'REQ-01', verdict: 'covered' }];
+  const inside = `Checked.\n\n\`\`\`json\n### Validation-Report (JSON)\n${JSON.stringify({ requirements: rows, summary: {} }, null, 2)}\n\`\`\`\n`;
+  assert.deepStrictEqual(F.validationReport(inside).requirements, rows);
+  assert.deepStrictEqual(F.validationReport(VALIDATION(rows)).requirements, rows);
+  assert.strictEqual(F.validationReport('```json\n{"requirements":[]}\n```'), null);   // untitled: not a report
+  assert.strictEqual(F.validationReport('### Validation-Report (JSON)\n```json\n{"summary":{}}\n```'), null);   // no requirements
+  assert.strictEqual(F.validationReport('### Validation-Report (JSON)\n```al\ncodeunit 1 X {}\n```\n```json\n{"requirements":[]}\n```').requirements.length, 0);
+  assert.strictEqual(F.reviewReport('```json\n### Review-Report (JSON)\n{"review":{"verdict":"APPROVED"},"findings":[]}\n```').review.verdict, 'APPROVED');
+  const { root } = project();
+  const { run } = await factory(root, script((c) => (c.role === 'validator' ? { text: inside } : null)));
+  assert.strictEqual(run.outcome, 'finished');
+  assert.strictEqual(run.steps.filter((s) => s.kind === 'validation').length, 1);
+});
+test('6.0.4: the first error line comes from the whole output, not the 6,000-character tail', async () => {
+  const { root } = project();
+  const check = path.join(root, 'check.js');
+  fs.writeFileSync(check, `console.log('App/src/T-01.Codeunit.al(3,5): error AL0118: The name "Foo" does not exist'); console.log('warning line '.repeat(1000)); process.exit(1)`);
+  const crew = { ...JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'tools', 'factory', 'crew.json'), 'utf8')), caps: { budgetUsd: 15, hours: 2, retries: 0 } };
+  const { run } = await factory(root, script(), { verify: `node "${check}"`, crew });
+  const v = run.steps.find((s) => s.kind === 'verify');
+  assert.match(v.error, /error AL0118/);
+});
+
+test('6.0.4: Git Bash paths are rewritten only when X:/<first segment> exists', () => {
+  const seen = [];
+  const exists = (p) => { seen.push(p); return p === 'C:/Users'; };
+  assert.strictEqual(F.nativePaths('node "/c/Users/me/al-verify.js" --request-target "/v/health" --x=/c/nope/y', 'win32', exists),
+    'node "C:/Users/me/al-verify.js" --request-target "/v/health" --x=/c/nope/y');
+  assert.deepStrictEqual(seen, ['C:/Users', 'V:/health', 'C:/nope']);
+  assert.strictEqual(F.nativePaths('curl /v/ --x', 'win32', () => true), 'curl /v/ --x');   // no segment: nothing to check
+});
+
+test('6.0.4: S3 risk domains with no test run leave a human sign-off list in factory-run.json and the report prompt', async () => {
+  const { root, dir } = project();
+  fs.writeFileSync(path.join(dir, 'demo.bcq-criteria.json'), JSON.stringify([
+    { object: 'PermissionSet 50149 Demo', path: 'microsoft/knowledge/security/indirect-permissions-for-elevated-access.md', domain: 'security' },
+    { object: 'Codeunit 50100 Feature T-01', path: 'microsoft/knowledge/finance/post-ledger-entries-through-posting-codeunits.md', domain: 'finance' },
+    { object: 'Table 50110 Setup', path: 'microsoft/knowledge/data-modeling/setup-table-is-a-singleton.md', domain: 'data-modeling' },
+  ]));
+  const { run, calls } = await factory(root, script());
+  assert.strictEqual(run.outcome, 'finished', run.reason);
+  assert.deepStrictEqual(run.signoff.map((x) => x.domain), ['permissions', 'posting']);
+  assert.deepStrictEqual(run.signoff[0].objects, ['PermissionSet 50149 Demo']);
+  assert.deepStrictEqual(run.signoff[1].criteria, ['microsoft/knowledge/finance/post-ledger-entries-through-posting-codeunits.md']);
+  const saved = JSON.parse(fs.readFileSync(path.join(dir, 'factory-run.json'), 'utf8')).runs.at(-1);
+  assert.strictEqual(saved.signoff.length, 2);
+  assert.match(calls.find((c) => c.role === 'reporter').prompt, /Human sign-off.*permissions, posting/);
+  // Tests that ran green sign it; a spec without risk domains has nothing to sign.
+  assert.deepStrictEqual(F.signoff(dir, 'demo', [{ kind: 'test', result: 'pass' }]), []);
+  assert.deepStrictEqual(F.signoff(dir, 'other', []), []);
+  const plain = project();
+  const { run: r2, calls: c2 } = await factory(plain.root, script());
+  assert.deepStrictEqual(r2.signoff, []);
+  assert.doesNotMatch(c2.find((c) => c.role === 'reporter').prompt, /Human sign-off/);
+});
+
+test('6.0.4: an open hitl decision without a default stops the spec gate and the factory; a default does not', async () => {
+  const TR = require('../tools/tickets/trace');
+  const { root, dir } = project();
+  const table = (dec01) => `# Spec\n\n## 8. Verification and Open Questions\n\n### Material decisions\n\n| ID | Decision | Mode | Default | Status |\n|---|---|---|---|---|\n| DEC-01 | Reuse the standard Commission % field or add our own | hitl | ${dec01} | open |\n| Q-01 | Posting preview creates no entry | hitl | no entry in preview | open |\n| SD-01 | Date filter uses ToDate | afk | - | open |\n| SD-02 | Entry immutable | hitl | - | decided |\n`;
+  fs.writeFileSync(path.join(dir, 'demo.spec.md'), table('-'));
+  const g = TR.gate(root, 'demo');
+  assert.strictEqual(g.ok, false);
+  assert.deepStrictEqual(g.blocking.map((r) => r.id), ['DEC-01']);
+  assert.deepStrictEqual(g.defaulted.map((r) => r.id), ['Q-01']);
+  const cli = spawnSync(process.execPath, [path.join(__dirname, '..', 'tools', 'tickets', 'trace.js'), 'gate', 'demo', '--project', root], { encoding: 'utf8' });
+  assert.strictEqual(cli.status, 1);
+  assert.match(cli.stdout, /DEC-01/);
+  const blocked = await factory(root, script());
+  assert.strictEqual(blocked.run.outcome, 'blocked');
+  assert.match(blocked.run.reason, /not approvable.*DEC-01/);
+  assert.strictEqual(blocked.calls.length, 0);   // before any role spends money
+  // Recorded in decisions.md, the decision is taken; with a default, it would not block either.
+  fs.writeFileSync(path.join(dir, 'decisions.md'), '# Decisions\n\n- DEC-01: B, own field Commission Rate % (human, 2026-12-04)\n');
+  assert.strictEqual(TR.gate(root, 'demo').ok, true);
+  fs.rmSync(path.join(dir, 'decisions.md'));
+  fs.writeFileSync(path.join(dir, 'demo.spec.md'), table('B, own field'));
+  assert.strictEqual(TR.gate(root, 'demo').ok, true);
+  const { run } = await factory(root, script());
+  assert.strictEqual(run.outcome, 'finished', run.reason);
+  assert.deepStrictEqual(run.steps.find((s) => s.kind === 'spec-gate').defaulted, ['DEC-01', 'Q-01']);
+  // A spec without the table (pre-6.0.4) is not gated.
+  assert.strictEqual(TR.gate(project().root, 'demo').gated, false);
+});
+
+test('6.0.4: a SPEC gate line in decisions.md names a blocking decision without taking it', () => {
+  const TR = require('../tools/tickets/trace');
+  const { root, dir } = project();
+  fs.writeFileSync(path.join(dir, 'demo.spec.md'), '| ID | Decision | Mode | Default | Status |\n|---|---|---|---|---|\n| DEC-01 | Field clash | hitl | - | open |\n');
+  fs.writeFileSync(path.join(dir, 'decisions.md'), '# Decisions: demo\n\n- SPEC gate demo [SPEC-01] (2026-12-04): blocked by DEC-01; spec stays Draft\n');
+  assert.deepStrictEqual(TR.gate(root, 'demo').blocking.map((r) => r.id), ['DEC-01']);
+  fs.appendFileSync(path.join(dir, 'decisions.md'), '- DEC-01: B, own field (human)\n- SPEC gate demo [SPEC-01] (2026-12-04): approved by Javi\n');
+  assert.strictEqual(TR.gate(root, 'demo').ok, true);
 });

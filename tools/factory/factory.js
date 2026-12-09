@@ -33,18 +33,36 @@ function sharedEntries(text) {
     .map(([, file, line]) => ({ file: file.trim(), line: line.trim().replace(/^`|`$/g, '') }));
 }
 
+/** A titled JSON report block, parsed: the title above the fence, or (6.0.4) inside it as its first
+ * line, as one validator wrote it in the sales-commission run. `accept` checks the shape; null when
+ * no block passes. */
+function titledBlock(text, title, accept = () => true) {
+  const heading = new RegExp(`^\\s*#{1,6}\\s*${title}\\s*\\(JSON\\)\\s*$`, 'i');
+  const lines = String(text || '').split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^\s*```/.test(lines[i])) continue;
+    const end = lines.findIndex((l, j) => j > i && /^\s*```\s*$/.test(l));
+    if (end === -1) break;
+    let body = lines.slice(i + 1, end);
+    const inside = body.findIndex((l) => l.trim());
+    const titledInside = inside !== -1 && heading.test(body[inside]);
+    if (titledInside) body = body.slice(inside + 1);
+    if (titledInside || lines.slice(0, i).some((l) => heading.test(l))) {
+      try { const v = JSON.parse(body.join('\n')); if (accept(v)) return v; } catch { /* next block */ }
+    }
+    i = end;
+  }
+  return null;
+}
+
 /** The Review-Report JSON block of a reviewer's answer, parsed; null when absent or invalid. */
 function reviewReport(text) {
-  const m = String(text || '').match(/###\s*Review-Report \(JSON\)[\s\S]*?```(?:json)?\s*\n([\s\S]*?)```/i);
-  if (!m) return null;
-  try { return JSON.parse(m[1]); } catch { return null; }
+  return titledBlock(text, 'Review-Report');
 }
 
 /** The Validation-Report JSON block of a validator's answer, parsed; null when absent or invalid. */
 function validationReport(text) {
-  const m = String(text || '').match(/###\s*Validation-Report \(JSON\)[\s\S]*?```(?:json)?\s*\n([\s\S]*?)```/i);
-  if (!m) return null;
-  try { const v = JSON.parse(m[1]); return Array.isArray(v.requirements) ? v : null; } catch { return null; }
+  return titledBlock(text, 'Validation-Report', (v) => Array.isArray(v?.requirements));
 }
 
 /** Gating findings by the review contract's predicate: blocker or major, actionable. */
@@ -60,21 +78,47 @@ function firstError(output) {
 }
 
 /** On Windows the commands run in cmd.exe: a Git Bash path (/c/Users/...) there resolves to C:\c\Users\...
- * Rewrite /x/... at the start of a token to X:/...; elsewhere the command is returned unchanged. */
-function nativePaths(command, platform = process.platform) {
+ * Rewrite /x/... at the start of a token to X:/...; elsewhere the command is returned unchanged.
+ * 6.0.4: only when X:/<first segment> exists, so an argument such as --request-target "/v/health"
+ * is left alone. */
+function nativePaths(command, platform = process.platform, exists = fs.existsSync) {
   if (!command || platform !== 'win32') return command;
-  return command.replace(/(^|[\s"'=])\/([a-zA-Z])\//g, (_, pre, drive) => `${pre}${drive.toUpperCase()}:/`);
+  return command.replace(/(^|[\s"'=])\/([a-zA-Z])\/([^\s"'/]*)/g, (all, pre, drive, segment) =>
+    (segment && exists(`${drive.toUpperCase()}:/${segment}`) ? `${pre}${drive.toUpperCase()}:/${segment}` : all));
+}
+
+/** 6.0.4: what a human must still sign when the spec cites a risk domain (S3: permissions, ledger
+ * posting) and no test ran green (S6). Read from <req>.bcq-criteria.json; [] when nothing applies. A
+ * finished run with items here is finished, not signed off. */
+const RISK = [
+  { domain: 'permissions', match: (r) => /^security$/i.test(r.domain || '') || /permission/i.test(`${r.path || ''} ${r.object || ''}`),
+    check: 'In a BC environment, run the scenarios with a user who holds only the extension permission set(s), not SUPER' },
+  { domain: 'posting', match: (r) => /^finance$/i.test(r.domain || '') || /ledger|posting/i.test(r.path || ''),
+    check: 'In a BC environment, post a real document and check the entries it creates' },
+];
+function signoff(dir, req, steps = []) {
+  if (steps.some((x) => x.kind === 'test' && x.result === 'pass')) return [];
+  let rows;
+  try { rows = JSON.parse(read(path.join(dir, `${req}.bcq-criteria.json`))); } catch { return []; }
+  rows = (Array.isArray(rows) ? rows : rows?.criteria || []).filter((r) => r && typeof r === 'object');
+  return RISK.map(({ domain, match, check }) => {
+    const hit = rows.filter(match);
+    return hit.length ? { domain, check, objects: [...new Set(hit.map((r) => r.object).filter(Boolean))], criteria: [...new Set(hit.map((r) => r.path).filter(Boolean))] } : null;
+  }).filter(Boolean);
 }
 
 // ── Prompts (host-neutral: the agent's own contract does the rest) ────────────────────
 const P = {
   researcher: (req, dir) => `Research for requirement ${req}. Read the approved spec ${path.join(dir, `${req}.spec.md`)}${fs.existsSync(path.join(dir, `${req}.architecture.md`)) ? ' and its architecture' : ''}. Return structured findings (AL objects, dependencies, event architecture with its Standard Flow, test project structure), not a plan.`,
   cutter: (req) => `Run the ALDC tickets workflow for requirement ${req} (on Claude Code: /aldc:tickets ${req}) in pre-approved mode: write tickets/criteria.md and the tickets, and loop on tickets.js validate until it passes. Record the approved-cut gate in decisions.md. Do not build anything.`,
-  implementer: (req, dir, ticket) => [
+  implementer: (req, dir, ticket, refusal = null) => [
     `You build one ticket of requirement ${req}, in pre-approved mode. You run in a git worktree, in parallel with other tickets.`,
     `Use only the ticket's object_ids, do not edit its shared_files (list the entries you need under "### Shared File Entries"), and do not run git.`,
     `Each shared-file entry is the exact AL to add, not prose: for a permission set, the permission lines with the letters the ticket's criteria and decisions.md require (lowercase rimd is indirect, for tables reached only through a codeunit with Permissions). If you are unsure which letters apply, write the narrower ones and say why under "### Notes".`,
     `Plan files (read only): ${dir}. Research: ${path.join(dir, 'research.md')}.`,
+    // 6.0.4 (H5): a retry after a refusal is told why; the same refusal again blocks the ticket.
+    ...(refusal ? ['', `The integration guard refused your previous attempt at this ticket, and will refuse the same changes again:`, ...refusal.map((p) => `- ${p}`),
+      `Fix exactly that. If the ticket cannot be built without it (for example an object another ticket owns), change nothing and say so under "### Issues / Notes".`] : []),
     '', '--- ticket ---', read(ticket.file) || '',
   ].join('\n'),
   integrator: (req, entries, extra) => [
@@ -100,7 +144,7 @@ const P = {
     '- Code: the app and test folders of this project.',
     'Return the Validation-Report JSON block.',
   ].join('\n'),
-  reporter: (req, dir) => `This requirement was built by the ALDC factory runner (tools/factory/factory.js), not by the Conductor: attribute each step to the runner and the crew role that ran it, as factory-run.json records. Write the final report ${path.join(dir, `${req}-complete.md`)} for requirement ${req} from the plan-complete template, consolidating every tickets/T-NN.result.md, factory-run.json, the review files, traceability.md and ${req}-validation.json in ${dir}. Under Requirement coverage, give one row per REQ with the traceability verdict and the validation verdict; list every partial, not covered and manual only point under Not verified with its missing part. Fill Verification, Not verified, Decisions taken without a human and Open risks from evidence only; write not-run with its reason for anything that was not executed.`,
+  reporter: (req, dir, sign = []) => `This requirement was built by the ALDC factory runner (tools/factory/factory.js), not by the Conductor: attribute each step to the runner and the crew role that ran it, as factory-run.json records. Write the final report ${path.join(dir, `${req}-complete.md`)} for requirement ${req} from the plan-complete template, consolidating every tickets/T-NN.result.md, factory-run.json, the review files, traceability.md and ${req}-validation.json in ${dir}. Under Requirement coverage, give one row per REQ with the traceability verdict and the validation verdict; list every partial, not covered and manual only point under Not verified with its missing part. Fill Verification, Not verified, Decisions taken without a human and Open risks from evidence only; write not-run with its reason for anything that was not executed.${sign.length ? ` Under Not verified, add a **Human sign-off** list with one line per item of factory-run.json's signoff (${sign.map((x) => x.domain).join(', ')}): the check, the objects and the cited criteria. The run is finished, not signed off, until a human does them.` : ''}`,
   retro: (req, dir, outcome) => [
     `Retrospective of the factory run of requirement ${req} (outcome: ${outcome}). Read ${path.join(dir, 'factory-run.json')} (the last run), blocked.md if present, the tickets/T-NN.result.md files and the review files in ${dir}.`,
     `Write ${path.join(dir, 'retro.md')} (replace it if it exists) with: what cost the most and why; retries, refusals and corrections with their cause; and concrete proposals to change rules, skills, crew.json or memory.md, each with the evidence that supports it.`,
@@ -109,11 +153,32 @@ const P = {
 };
 
 // ── The run ───────────────────────────────────────────────────────────────────────
-/** Cost and verdict file from certified-review.js's summary line (`… | 3.41 USD | <verdict.json>`); 0 when absent. */
+/** Cost and verdict file from certified-review.js's summary line (`… | 3.41 USD | <verdict.json>`); 0 when absent.
+ * 6.0.4 (H2): `status` is the line's first word (certified, not-certified, not-run) and `reason` its second
+ * field when it did not run. */
 function certifiedSpend(stdout) {
   const line = String(stdout || '').split(/\r?\n/).reverse().find((l) => /^BCQuality certified review:/.test(l)) || '';
   const m = line.match(/\|\s*([0-9]+(?:\.[0-9]+)?)\s*USD\s*\|\s*(\S+\.verdict\.json)?/);
-  return { usd: m ? Number(m[1]) : 0, verdict: m && m[2] ? m[2] : null };
+  const out = { usd: m ? Number(m[1]) : 0, verdict: m && m[2] ? m[2] : null };
+  // 6.0.4 (H6): token totals, when the line carries them (`| tokens in 64 / cache-write 4386746 / cache-read 2751223 / out 34210 |`).
+  const t = line.match(/tokens in (\d+) \/ cache-write (\d+) \/ cache-read (\d+) \/ out (\d+)/);
+  if (t) out.tokens = { input: +t[1], cacheWrite: +t[2], cacheRead: +t[3], output: +t[4] };
+  const status = (line.match(/^BCQuality certified review:\s*(\S+)/) || [])[1];
+  if (status === 'not-run') { out.status = status; out.reason = (line.split('|')[1] || '').trim(); }
+  return out;
+}
+
+/** 6.0.4 (H2): the certified command with {base} and the run budget left in it. `{budget}` is replaced by
+ * what is left; a certified-review.js command without it gets `--max-total-usd <left>` (or its own
+ * value, when lower). `capped` is false for any other command, which the run cannot bound. */
+function certifiedCommand(command, { base, left }) {
+  const usd = Math.max(0, left).toFixed(2);
+  const c = command.replaceAll('{base}', base);
+  if (c.includes('{budget}')) return { command: c.replaceAll('{budget}', usd), capped: true };
+  if (!/certified-review\.js/.test(c)) return { command: c, capped: false };
+  const own = c.match(/--max-total-usd(?:\s+|=)([0-9]+(?:\.[0-9]+)?)/);
+  if (own) return { command: c.replace(own[0], `--max-total-usd ${Math.min(+own[1], +usd).toFixed(2)}`), capped: true };
+  return { command: c.replace(/certified-review\.js(["']?)/, `certified-review.js$1 --max-total-usd ${usd}`), capped: true };
 }
 
 async function runFactory(opts) {
@@ -156,8 +221,10 @@ async function runFactory(opts) {
   function shell(kind, command) {
     if (!command) { note(kind, { result: 'not-run', reason: `no ${kind} command` }); return { ok: true, notRun: true, output: '' }; }
     const r = spawnSync(command, { cwd: project, shell: true, encoding: 'utf8', timeout: 20 * 60e3, maxBuffer: 64 << 20 });
-    const output = ((r.stdout || '') + (r.stderr || '')).slice(-6000);
-    note(kind, { command, exit: r.status, result: r.status === 0 ? 'pass' : 'fail', ...(r.status === 0 ? {} : { error: firstError(output) || (r.error ? r.error.message : '') }) });
+    const full = (r.stdout || '') + (r.stderr || '');
+    const output = full.slice(-6000);
+    // 6.0.4: the first error is looked for in the whole output; the tail kept for the fixer may have lost it.
+    note(kind, { command, exit: r.status, result: r.status === 0 ? 'pass' : 'fail', ...(r.status === 0 ? {} : { error: firstError(full) || (r.error ? r.error.message : '') }) });
     return { ok: r.status === 0, output, stdout: r.stdout || '' };
   }
   /** verify (and test) until green, sending failures to one integrator; false after the last try. */
@@ -226,6 +293,10 @@ async function runFactory(opts) {
     if (!where.ok) throw new Blocked(where.reason);
     // An approved spec is the factory's input; everything before it stays human.
     if (!fs.existsSync(path.join(dir, `${req}.spec.md`))) throw new Blocked(`no approved spec: ${path.relative(project, path.join(dir, `${req}.spec.md`))}`);
+    // 6.0.4: an open hitl decision without a default is not a mode, it is a missing approval (S1).
+    const g = TR.gate(project, req);
+    note('spec-gate', g.gated ? { blocking: g.blocking.map((r) => r.id), defaulted: g.defaulted.map((r) => r.id) } : { result: 'not-gated', reason: g.note });
+    if (!g.ok) throw new Blocked(`the spec is not approvable: open hitl decision(s) without a default: ${g.blocking.map((r) => `${r.id} (${r.decision})`).join('; ')}. Record them in decisions.md or give them a default`);
     // 1. Research, persisted once.
     if (!fs.existsSync(path.join(dir, 'research.md'))) {
       const res = await step('researcher', { prompt: P.researcher(req, dir) });
@@ -253,6 +324,7 @@ async function runFactory(opts) {
     if (pending.length) { note('resume', { merged: pending.map((m) => m.t.data.id) }); await finish(pending, 0); }
     // 4. Waves.
     const tries = {};
+    const refusals = {};   // 6.0.4 (H5): the last integration refusal of each ticket
     for (let wave = 1; ; wave++) {
       const w = T.wave(project, req);
       if (!w.tickets.length) break;
@@ -274,7 +346,7 @@ async function runFactory(opts) {
         if (add.status !== 0) throw new Error(`git worktree add: ${add.stderr}`);
         return { t, wt, n };
       });
-      const settled = await Promise.allSettled(jobs.map(({ t, wt, n }) => step('implementer', { prompt: P.implementer(req, dir, t), cwd: wt, ticket: t.data.id, attempt: n })));
+      const settled = await Promise.allSettled(jobs.map(({ t, wt, n }) => step('implementer', { prompt: P.implementer(req, dir, t, refusals[t.data.id]), cwd: wt, ticket: t.data.id, attempt: n })));
       const stop = settled.find((x) => x.status === 'rejected');
       const outs = [];
       settled.forEach((x, i) => {
@@ -302,9 +374,15 @@ async function runFactory(opts) {
           result(t, `# ${t.data.id} result: ${t.data.title}\n\n**Status:** done · **Date:** ${new Date().toISOString()} · **Wave:** ${wave} · **Integration:** nothing to merge\n\nThe implementer changed nothing: the ticket's objects are already on aldc/${req} (${present.map((o) => `${o.type} ${o.id} in ${o.file}`).join(', ')}). The final review checks its criteria.\n\n**Review:** pending final review\n`);
           setStatus(t.data.id, 'done'); note('satisfied', { ticket: t.data.id, objects: present }); continue;
         }
-        if (tries[t.data.id] > caps.retries) {
-          result(t, `# ${t.data.id} result: ${t.data.title}\n\n**Status:** blocked · **Date:** ${new Date().toISOString()}\n\nIntegration failed ${tries[t.data.id]} times: ${(r.problems || r.conflicts || [r.status]).join('; ')}\n`);
+        // 6.0.4 (H5): the integration guard is deterministic. The same refusal twice blocks the ticket
+        // at once (Pleo: T-03 was refused 3 times for the same object, 2.89 USD for nothing).
+        const refusal = r.status === 'refused' ? [...(r.problems || [])].sort() : null;
+        const repeated = refusal && refusals[t.data.id] && JSON.stringify(refusal) === JSON.stringify(refusals[t.data.id]);
+        refusals[t.data.id] = refusal;
+        if (repeated || tries[t.data.id] > caps.retries) {
+          result(t, `# ${t.data.id} result: ${t.data.title}\n\n**Status:** blocked · **Date:** ${new Date().toISOString()}\n\n${repeated ? `The integration guard refused ${tries[t.data.id]} attempts with the same problems; another try would repeat it. Fix the ticket (object_ids, Objects table) and run the factory again` : `Integration failed ${tries[t.data.id]} times`}: ${(r.problems || r.conflicts || [r.status]).join('; ')}\n`);
           setStatus(t.data.id, 'blocked');
+          if (repeated) note('blocked', { ticket: t.data.id, reason: 'the same integration refusal twice' });
         } else setStatus(t.data.id, 'ready');
       }
       if (merged.length) await finish(merged, wave);
@@ -355,13 +433,24 @@ async function runFactory(opts) {
     }
     // 5d. Standards axis last, so the certified verdict covers the final code.
     if (commands.certified) {
-      const c = shell('certified', commands.certified.replaceAll('{base}', base || 'main'));
-      // 6.0.2: the certified review spends model money in its own claude -p calls; count it in the run.
-      const spend = certifiedSpend(c.stdout);
-      note('certified', { result: c.ok ? 'certified' : 'not-certified', cost: spend.usd, ...(spend.verdict ? { verdict: spend.verdict } : {}) });
+      // 6.0.4 (H2): the certified review gets what is left of the run budget as its own total; the run
+      // cap is checked only between steps, and Pleo's certified step spent 12.44 USD of 7.7 left.
+      const left = Math.floor((caps.budgetUsd - spent() - reserved) * 100) / 100;
+      const cmd = certifiedCommand(commands.certified, { base: base || 'main', left });
+      if (left <= 0) note('certified', { result: 'not-run', reason: `no run budget left (${spent().toFixed(2)} of ${caps.budgetUsd} USD spent)` });
+      else {
+        const c = shell('certified', cmd.command);
+        // 6.0.2: the certified review spends model money in its own claude -p calls; count it in the run.
+        const spend = certifiedSpend(c.stdout);
+        const budget = cmd.capped ? { budget: left } : { budget: 'not passed: the command has no {budget} and is not certified-review.js' };
+        if (spend.status === 'not-run') note('certified', { result: 'not-run', reason: spend.reason, cost: spend.usd, ...budget, ...(spend.verdict ? { verdict: spend.verdict } : {}) });
+        else note('certified', { result: c.ok ? 'certified' : 'not-certified', cost: spend.usd, ...(spend.tokens ? { tokens: spend.tokens } : {}), ...budget, ...(spend.verdict ? { verdict: spend.verdict } : {}) });
+      }
     } else note('certified', { result: 'not-run', reason: 'no certified command for this host' });
+    // 5e. Human sign-off (6.0.4): S3 risk domains with no test run, recorded before the report.
+    run.signoff = signoff(dir, req, run.steps); save();
     // 6. Final report, written by a role from the files.
-    if (!fs.existsSync(path.join(dir, `${req}-complete.md`))) await step('reporter', { prompt: P.reporter(req, dir) });
+    if (!fs.existsSync(path.join(dir, `${req}-complete.md`))) await step('reporter', { prompt: P.reporter(req, dir, run.signoff) });
     if (!fs.existsSync(path.join(dir, `${req}-complete.md`))) throw new Blocked('the reporter wrote no final report');
     run.outcome = 'finished'; save();
     await retro();
@@ -395,10 +484,10 @@ async function main(argv) {
   if (hours) caps.hours = +hours;
   try {
     const run = await runFactory({ project, req, host, crew: crewFile ? JSON.parse(fs.readFileSync(crewFile, 'utf8')) : undefined, caps, parallel, verify, test, certified, request });
-    console.log(JSON.stringify({ outcome: run.outcome, reason: run.reason, cost: run.cost, seconds: run.seconds, steps: run.steps.length }));
+    console.log(JSON.stringify({ outcome: run.outcome, reason: run.reason, cost: run.cost, seconds: run.seconds, steps: run.steps.length, ...(run.signoff?.length ? { signoff: run.signoff.map((x) => `${x.domain}: ${x.check} (${x.objects.join(', ') || 'objects not named'})`) } : {}) }));
     return run.outcome === 'finished' ? 0 : 1;
   } catch (e) { console.error(`factory: ${e.message}`); return 3; }
 }
 
 if (require.main === module) main(process.argv).then((code) => { process.exitCode = code; });
-module.exports = { firstError, nativePaths, certifiedSpend, runFactory, sharedEntries, reviewReport, validationReport, gating, Blocked, main };
+module.exports = { signoff, firstError, nativePaths, certifiedSpend, certifiedCommand, runFactory, sharedEntries, reviewReport, validationReport, gating, Blocked, main };

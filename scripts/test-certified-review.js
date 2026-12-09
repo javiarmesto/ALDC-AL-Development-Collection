@@ -265,6 +265,50 @@ test('neutral launch: no user CLAUDE.md, plugins disabled, read-only tools, empt
   for (const t of ['Write', 'Edit', 'Bash', 'PowerShell', 'Agent', 'Skill']) assert.ok(a.includes(t), t);
 });
 
+test('per-call budget (6.0.4 H1): the cap grows with the prompt, never below the floor', () => {
+  // Fase 8: 496-547 KB leaf prompts cost 0.84-0.99 USD each with sonnet; a fixed 0.6 cap failed all of them.
+  const big = cr.callBudget({ promptBytes: 546927, model: 'sonnet', floor: 0.6 });
+  assert.ok(big.usd >= 0.99 && big.usd <= 1.4, `cap ${big.usd}`);
+  assert.ok(big.promptTokens > 230000 && big.promptTokens < 260000, `tokens ${big.promptTokens}`);
+  assert.equal(cr.callBudget({ promptBytes: 40000, model: 'sonnet', floor: 0.6 }).usd, 0.6);
+  assert.equal(cr.callBudget({ promptBytes: 546927, model: 'sonnet', floor: 3 }).usd, 3);
+  assert.ok(cr.callBudget({ promptBytes: 546927, model: 'claude-sonnet-5-5', floor: 0.1 }).usd === cr.callBudget({ promptBytes: 546927, model: 'sonnet', floor: 0.1 }).usd);
+  assert.deepEqual(cr.modelPrices('some-new-model'), cr.modelPrices('opus'));
+  assert.ok(cr.callBudget({ promptBytes: 546927, model: 'haiku', floor: 0.1 }).usd < big.usd);
+  const plan = cr.budgetPlan({ leafBudgets: { a: { usd: 1, promptTokens: 10 }, b: { usd: 1.25, promptTokens: 20 } }, selfReviewBudget: { usd: 1.5 }, opts: { budgetPerLeaf: 0.6, model: 'sonnet', maxTotalUsd: 12, concurrency: 4 } });
+  assert.equal(plan.upperBoundUsd, 3.75);
+  assert.deepEqual(plan.perLeafUsd, { a: 1, b: 1.25 });
+  assert.equal(plan.floorPerCall, 0.6);
+  assert.equal(plan.promptTokens, 20);
+});
+
+test('retry cap (6.0.4 H3): a call that hit its cap is not retried with the same cap', () => {
+  assert.deepEqual(cr.retryCap({ subtype: 'error_max_budget_usd', cap: 0.93 }), { usd: 1.86, raised: true });
+  assert.deepEqual(cr.retryCap({ subtype: 'success', cap: 0.93 }), { usd: 0.93, raised: false });
+  assert.deepEqual(cr.retryCap({ subtype: undefined, cap: 0.6 }), { usd: 0.6, raised: false });
+  const plan = cr.budgetPlan({ leafBudgets: { a: { usd: 1, promptTokens: 1 } }, selfReviewBudget: { usd: 1 }, opts: { budgetPerLeaf: 0.6, model: 'sonnet', maxTotalUsd: 12, concurrency: 4 } });
+  assert.equal(plan.upperBoundWithRetriesUsd, 6, 'one retry each, at twice the cap at worst');
+});
+
+test('budget shortfall (6.0.4 H2): a total that cannot pay every call once is refused before any call', () => {
+  const plan = cr.budgetPlan({ leafBudgets: { a: { usd: 1.3, promptTokens: 250000 }, b: { usd: 1.3, promptTokens: 250000 } }, selfReviewBudget: { usd: 1.4 }, opts: { budgetPerLeaf: 0.6, model: 'sonnet', maxTotalUsd: 3.9, concurrency: 4 } });
+  assert.match(cr.budgetShortfall(plan), /needs 4\.00 USD expected for 3 calls .*--max-total-usd is 3\.90 USD/);
+  assert.equal(cr.budgetShortfall({ ...plan, maxTotalUsd: 4 }), null);
+});
+
+test('token totals (6.0.4 H6): from each call\'s modelUsage, summed over models and attempts', () => {
+  const result = { type: 'result', subtype: 'success', total_cost_usd: 0.924, modelUsage: {
+    'claude-sonnet-5-5': { inputTokens: 4, outputTokens: 4119, cacheReadInputTokens: 221759, cacheCreationInputTokens: 215152, thinkingTokens: 2000, costUSD: 0.92 },
+    'claude-haiku-4-5': { inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUSD: 0.004 } } };
+  const t = cr.usageTokens(result);
+  assert.deepEqual(t, { input: 14, cacheWrite: 215152, cacheRead: 221759, output: 4124, thinking: 2000 });
+  assert.deepEqual(cr.usageTokens({ usage: { input_tokens: 1, cache_creation_input_tokens: 2, cache_read_input_tokens: 3, output_tokens: 4 } }), { input: 1, cacheWrite: 2, cacheRead: 3, output: 4, thinking: 0 });
+  assert.deepEqual(cr.usageTokens(null), { input: 0, cacheWrite: 0, cacheRead: 0, output: 0, thinking: 0 });
+  const sum = cr.addTokens(cr.addTokens(cr.usageTokens(null), t), t);
+  assert.equal(sum.cacheWrite, 430304);
+  assert.equal(cr.tokensText(sum), 'tokens in 28 / cache-write 430304 / cache-read 443518 / out 8248');
+});
+
 test('DO excerpt for leaves keeps the findings contract and drops composition', () => {
   const doText = '# DO\n## Findings-report contract\nA\n## Development-guidance-report contract\nB\n## Composition (super-skills)\nC\n## Worked example\nD\n';
   const out = cr.doForLeaf(doText);
@@ -310,4 +354,59 @@ test('composed super report passes the real Validate-FindingsReport.ps1 with an 
     assert.equal(vp.ok, false);
     assert.ok(vp.codes.includes('SUPER_ACCEPTED_LEAF_MISSING'), vp.error);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// 6.0.4 (H7): every call of one review shares the same prompt head (contracts + sources), so the
+// prompt cache serves it to every call after the first.
+test('H7c: the shared head holds every source and goes to the system prompt; prompts carry only their own part', () => {
+  const contracts = { read: 'READ contract', doLeaf: 'DO contract' };
+  const ctx = { bcVersion: 28, countries: null, layers: ['microsoft'], appJsons: ['App/app.json'] };
+  const sourcePaths = ['App/a.al', 'App/b.al'];
+  const sources = '--- BEGIN SOURCE App/a.al (1 lines) ---\n1| codeunit 50100 A {}\n--- END SOURCE App/a.al ---\n\n--- BEGIN SOURCE App/b.al (1 lines) ---\n1| codeunit 50101 B {}\n--- END SOURCE App/b.al ---';
+  const base = { contracts, ctx, project: '/p', bcq: '/bcq', sourcePaths, sources, retryNote: null };
+  const head = cr.sharedHead({ contracts, project: '/p', sourcePaths, sources });
+  const a = cr.leafPrompt({ ...base, leaf: { id: 'al-ui-review', path: 'x/ui.md', version: 1 }, leafText: 'UI leaf', catalogs: { ui: { files: [] } } });
+  const b = cr.leafPrompt({ ...base, leaf: { id: 'al-security-review', path: 'x/sec.md', version: 2 }, leafText: 'Security leaf', catalogs: { security: { files: [] } }, retryNote: 'bad json' });
+  const s = cr.selfReviewPrompt({ contracts, superText: '### Agent self-review pass\nx\n### Suggested-code guidance\ny\n### Summary and rollup', project: '/p', bcq: '/bcq', sourcePaths, sources, accepted: [], retrieved: [], retryNote: null });
+  assert.ok(head.includes('codeunit 50100 A') && head.includes('codeunit 50101 B'), 'the head holds every source');
+  assert.ok(!head.includes('al-ui-review') && !head.includes('Security leaf'), 'nothing leaf-specific in the head');
+  for (const p of [a, b, s]) {
+    assert.ok(!p.includes('--- BEGIN SOURCE'), 'sources are not repeated in the user message');
+    assert.ok(p.includes('system prompt'), 'the prompt points at the SOURCES block in the system prompt');
+  }
+  const args = cr.claudeArgs({ model: 'sonnet', budget: 1, project: '/p', bcq: '/bcq', headFile: '/run/_host/shared-head.txt' });
+  assert.equal(args[args.indexOf('--append-system-prompt-file') + 1], '/run/_host/shared-head.txt');
+  assert.ok(args.includes('--exclude-dynamic-system-prompt-sections'));
+  assert.ok(!cr.claudeArgs({ model: 'sonnet', budget: 1, project: '/p', bcq: '/bcq' }).includes('--append-system-prompt-file'));
+});
+
+test('H7: pool with warmFirst runs the first item alone, then the rest concurrently', async () => {
+  const events = [];
+  let inFlight = 0, maxAfterFirst = 0;
+  const out = await cr.pool([0, 1, 2, 3, 4], 3, async (x) => {
+    inFlight++; events.push(`start ${x}`);
+    if (x !== 0) maxAfterFirst = Math.max(maxAfterFirst, inFlight);
+    await new Promise((r) => setTimeout(r, 5));
+    inFlight--; events.push(`end ${x}`);
+    return x * 10;
+  }, { warmFirst: true });
+  assert.deepEqual(out, [0, 10, 20, 30, 40]);
+  assert.deepEqual(events.slice(0, 2), ['start 0', 'end 0'], 'the first item finishes before any other starts');
+  assert.equal(maxAfterFirst, 3, 'the rest still run with the concurrency limit');
+});
+
+test('cache-aware budget (6.0.4 H7): the plan expects the shared head read after the first call', () => {
+  // 250k-token prompts whose first 240k tokens are the shared head.
+  const promptBytes = 250000 * 2.2, headBytes = 240000 * 2.2;
+  const b = cr.callBudget({ promptBytes, model: 'sonnet', floor: 0.6, headBytes });
+  assert.ok(b.usd > 1.2, 'the cap still assumes no cache');
+  assert.ok(b.warmUsd < b.usd / 3, `warm ${b.warmUsd} is far below the cap ${b.usd}`);
+  assert.ok(b.warmUsd > 0, 'the warm estimate is an expectation, not a cap: no floor');
+  const leafBudgets = Object.fromEntries(Array.from({ length: 19 }, (_, i) => [`l${i}`, b]));
+  const plan = cr.budgetPlan({ leafBudgets, selfReviewBudget: b, opts: { budgetPerLeaf: 0.6, model: 'sonnet', maxTotalUsd: 15, concurrency: 4 } });
+  assert.equal(plan.expectedUsd, Math.round((b.usd + 19 * b.warmUsd) * 100) / 100);
+  assert.ok(plan.expectedUsd < plan.upperBoundUsd / 2);
+  assert.equal(cr.budgetShortfall(plan), null, 'a total above the expected cost is not refused');
+  assert.match(cr.budgetShortfall({ ...plan, maxTotalUsd: 1 }), /expected .*worst case without cache/);
+  assert.match(cr.budgetShortfall({ ...plan, expectedUsd: 0.5, maxTotalUsd: 1 }), /needs 1\.\d\d USD/, 'the total must hold one full-cap call');
 });

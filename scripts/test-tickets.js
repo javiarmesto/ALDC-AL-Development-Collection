@@ -65,6 +65,19 @@ test('validate rejects a cycle, overlapping ranges, a range outside app.json and
   assert.match(text, /T-03\.md: cites AC-09, which is not in criteria\.md/);
 });
 
+test('validate (6.0.4 H4): an Objects-table row outside the ticket\'s own object_ids is a problem, extends rows included', () => {
+  const p = goodCut();
+  const table = (rows) => `\n## Objects\n\n| Type | ID | Name | New / extends |\n|---|---|---|---|\n${rows.map((r) => `| ${r.join(' | ')} |`).join('\n')}\n\n## Tests\n\nnone\n`;
+  // T-02 extends a codeunit T-01 owns (the Pleo T-03 case) and adds one of its own; a base-app row is not checked.
+  fs.appendFileSync(path.join(p.dir, 'T-02.md'), table([['codeunit', '50101', 'Demo Install', 'extends'], ['table', '50110', 'Demo Entry', 'new'], ['tableextension', '18', 'Customer', 'extends']]));
+  fs.appendFileSync(path.join(p.dir, 'T-03.md'), table([['page', '50120', 'Demo Card', 'new']]));
+  const { ok, problems } = tickets.validate(p.root, 'demo');
+  assert.strictEqual(ok, false);
+  assert.strictEqual(problems.length, 1, problems.join('\n'));
+  assert.match(problems[0], /T-02\.md: Objects table row codeunit 50101 Demo Install \(extends\) is outside its object_ids \(50110-50119\); T-01 owns it/);
+  assert.deepStrictEqual(tickets.objectRows(table([['table', '50110', 'X', 'new']])), [{ type: 'table', id: 50110, name: 'X', kind: 'new' }]);
+});
+
 test('validate reports missing fields, bad enums, unknown deps, done without result and missing criteria.md', () => {
   const p = project({ criteria: null });
   ticket(p.dir, 'T-01', { mode: 'auto', status: 'finished', acceptance: undefined });

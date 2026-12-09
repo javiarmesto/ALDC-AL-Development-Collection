@@ -89,6 +89,17 @@ compatibility behavior. Omit inapplicable areas with a brief reason.
 
 List material business decisions separately from technical research owned by Spec.
 
+### Material decisions
+
+| ID | Decision | Mode | Default | Status |
+| --- | --- | --- | --- | --- |
+| {DEC-01} | {question a human answers, with the options} | {hitl / afk} | {value applied if nobody answers, or -} | {open / decided} |
+
+`hitl` = only a human can take it; `afk` = Spec or the builder may take it and record it.
+An open `hitl` decision without a default blocks approval and the factory
+(`trace.js gate <req>`); one with a default does not. Recording the answer in
+`decisions.md` by its ID, or setting Status to `decided`, closes it.
+
 ## 9. Implementation Boundary
 
 Decisions fixed by approved architecture and this spec; implementation mechanics

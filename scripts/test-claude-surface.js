@@ -549,11 +549,11 @@ test('5.4.0: aldc-extras holds the moved roles, depends on aldc and both plugins
   assert.ok(!fs.existsSync(path.join(EXTRAS, 'rules')), 'extras ships no copy of the core rules');
   const manifest = JSON.parse(fs.readFileSync(path.join(EXTRAS, '.claude-plugin', 'plugin.json'), 'utf8'));
   assert.strictEqual(manifest.name, 'aldc-extras');
-  assert.strictEqual(manifest.version, '6.0.3');
+  assert.strictEqual(manifest.version, '6.0.4');
   // 6.0.1: no version ranges. A range resolves only against <plugin>--v<version> git tags, which none of these repositories has.
   assert.deepStrictEqual(manifest.dependencies, [{ name: 'aldc' }]);
   const coreManifest = JSON.parse(fs.readFileSync(path.join(PLUGIN, '.claude-plugin', 'plugin.json'), 'utf8'));
-  assert.strictEqual(coreManifest.version, '6.0.3');
+  assert.strictEqual(coreManifest.version, '6.0.4');
   assert.ok(coreManifest.dependencies.every((d) => d.version === undefined), 'no version ranges in the core dependencies');
   // The root marketplace is repository-only; the npm package does not ship it.
   const rootMarket = path.resolve(PLUGIN, '..', '.claude-plugin', 'marketplace.json');
@@ -563,9 +563,9 @@ test('5.4.0: aldc-extras holds the moved roles, depends on aldc and both plugins
     assert.deepStrictEqual(market.plugins.map((p) => p.name).sort(), ['aldc', 'aldc-extras', 'aldc-verify']);
     assert.strictEqual(entry('aldc').source, './claude-plugin');
     assert.strictEqual(entry('aldc-extras').source, './claude-plugin-extras');
-    for (const n of ['aldc', 'aldc-extras']) assert.strictEqual(entry(n).version, '6.0.3', n + ' version');
+    for (const n of ['aldc', 'aldc-extras']) assert.strictEqual(entry(n).version, '6.0.4', n + ' version');
   }
-  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(PLUGIN, '.claude-plugin', 'marketplace.json'), 'utf8')).plugins[0].version, '6.0.3');
+  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(PLUGIN, '.claude-plugin', 'marketplace.json'), 'utf8')).plugins[0].version, '6.0.4');
 });
 
 test('5.4.0: core and extras name only files they ship; extras reach the core through <aldc-root>', () => {
@@ -762,4 +762,57 @@ test('6.0.2: aldc.yaml can turn certified-review leaves off by configuration', (
   assert.strictEqual(rt.bcqualityDisabled(dir), true);
   const src = fs.readFileSync(path.join(PLUGIN, 'tools', 'bcquality', 'certified-review.js'), 'utf8');
   assert.match(src, /runtime\.bcqualityDisabledLeaves\(project\)/, 'certified-review passes them as DisabledSkills');
+});
+
+test('6.0.4: the spec lists material decisions and checks the S1 gate before it asks for approval', () => {
+  const spec = fs.readFileSync(path.join(PLUGIN, 'agents', 'al-spec-agent.md'), 'utf8');
+  assert.match(spec, /\*\*Material decisions\*\* table/);
+  assert.match(spec, /tools\/tickets\/trace\.js" gate <req>/);
+  assert.match(spec, /not approvable, in any mode/);
+  for (const t of [path.join(PLUGIN, 'docs', 'templates', 'spec-template.md'), path.resolve(__dirname, '..', 'docs', 'templates', 'spec-template.md')])
+    assert.match(fs.readFileSync(t, 'utf8'), /\| ID \| Decision \| Mode \| Default \| Status \|/);
+  assert.match(fs.readFileSync(path.join(PLUGIN, 'tools', 'factory', 'factory.js'), 'utf8'), /TR\.gate\(project, req\)/);
+});
+
+test('6.0.4: the spec records its own gate in decisions.md, in both modes', () => {
+  const spec = fs.readFileSync(path.join(PLUGIN, 'agents', 'al-spec-agent.md'), 'utf8');
+  assert.match(spec, /\*\*Record the spec gate yourself\.\*\* The gate is yours, not the caller's/);
+  assert.match(spec, /- SPEC gate <req> \[<SPEC-ID>\] \(<date>\): pre-approved/);
+  assert.match(spec, /blocked by <IDs>; spec stays Draft/);
+  assert.match(spec, /approved by <who>/);
+  assert.match(spec, /your spec-gate line in `decisions\.md`/, 'the write scope allows it');
+});
+
+test('6.0.4: one BCQuality selection file per stage; the spec never overwrites the architect\'s', () => {
+  const spec = fs.readFileSync(path.join(PLUGIN, 'agents', 'al-spec-agent.md'), 'utf8');
+  assert.match(spec, /`\{req_name\}\.spec\.bcq-selection\.json` \(stage `spec`\)\. Never write or overwrite the\s+architect's `\{req_name\}\.bcq-selection\.json`/);
+  assert.match(fs.readFileSync(path.join(PLUGIN, 'agents', 'al-architect.md'), 'utf8'), /`\{req_name\}\.bcq-selection\.json`,\s+stage `design`/);
+  for (const g of [path.join(PLUGIN, 'docs', 'templates', 'bcquality-design-guidance.md'), path.resolve(__dirname, '..', 'docs', 'templates', 'bcquality-design-guidance.md')]) {
+    const text = fs.readFileSync(g, 'utf8');
+    assert.match(text, /Spec \(stage `spec`\): `<req>\.spec\.bcq-selection\.json`/);
+    assert.match(text, /Architect \(stage `design`\): `<req>\.bcq-selection\.json`/);
+  }
+});
+
+test('6.0.4: the architect cannot declare missing symbols without citing the search', () => {
+  const arch = fs.readFileSync(path.join(PLUGIN, 'agents', 'al-architect.md'), 'utf8');
+  assert.match(arch, /\*\*No "no symbols" without the search\.\*\*/);
+  assert.match(arch, /`Glob` `\*\*\/\.alpackages\/\*\.app`/);
+  assert.match(arch, /`Symbols: <glob or tool call> → <result>`/);
+  assert.match(arch, /A limitation without that line is not a finding/);
+});
+
+test('6.0.4: versions agree: plugin manifests, both marketplaces, and each pinned ref names its version', () => {
+  const v = (f) => JSON.parse(fs.readFileSync(f, 'utf8')).version;
+  const core = v(path.join(PLUGIN, '.claude-plugin', 'plugin.json'));
+  assert.strictEqual(v(path.join(EXTRAS, '.claude-plugin', 'plugin.json')), core, 'aldc-extras moves with aldc');
+  const inner = JSON.parse(fs.readFileSync(path.join(PLUGIN, '.claude-plugin', 'marketplace.json'), 'utf8'));
+  assert.strictEqual(inner.plugins.find((p) => p.name === 'aldc').version, core);
+  const rootMarket = path.resolve(PLUGIN, '..', '.claude-plugin', 'marketplace.json');
+  if (!fs.existsSync(rootMarket)) return;
+  for (const p of JSON.parse(fs.readFileSync(rootMarket, 'utf8')).plugins) {
+    if (typeof p.source === 'string') { assert.strictEqual(p.version, v(path.resolve(rootMarket, '..', '..', p.source, '.claude-plugin', 'plugin.json')), p.name); continue; }
+    // 6.0.2 shipped aldc-verify with version 0.4.1 and ref v0.4.2: a pinned ref is v<version>.
+    if (p.source.ref) assert.strictEqual(p.source.ref, `v${p.version}`, `${p.name}: ref ${p.source.ref} vs version ${p.version}`);
+  }
 });
