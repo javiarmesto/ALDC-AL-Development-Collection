@@ -271,6 +271,10 @@ before testing. The directory is generated with `npm run sync:copilot-cli`.
 
 ### Claude Code (Plugin)
 
+<img src="docs/assets/images/claude-code-install-en.svg" alt="Install ALDC for Claude Code 6.0.4 in four steps" width="760">
+
+([en castellano](docs/assets/images/claude-code-install-es.svg))
+
 Requires Claude Code (2.1.278 or later), Node.js 20+, Git and an AL compiler; see the
 [prerequisites](claude-plugin/README.md#prerequisites). Add BCQuality's marketplace first,
 because `aldc` depends on it:

@@ -20,8 +20,21 @@ Settles the factory after the fase-7 measurement (credit-hold, sales-commission)
 ### Changed
 - **The local factory is out of preview.** `factory.js` is available, with human review and sign-off. The GitHub issue-label trigger stays in preview until it has run on GitHub.
 
+### Certified review: cost and limits (fase 8, Pleo)
+The fase-8 run (78 files) showed the certified BCQuality review spending about a third of each run, mostly rewriting the same sources to the prompt cache.
+- **One shared, cached head (H7).** The BCQuality contracts and the line-numbered sources go once into the system prompt (`--append-system-prompt-file`); each call carries only its own part. On Pleo: certified, 19/19 leaves, cache writes from 4.4M to 0.6M tokens.
+- **Each call's cap comes from its own prompt size (H1).** A fixed per-leaf cap failed all 19 leaves on a large diff. `--budget-per-leaf` stays as the floor and override; `--dry-run` reports the same caps the run reserves.
+- **No retry with the same cap (H3).** A call that hit its cap is retried once at twice the cap, only if that fits the remaining total; otherwise the verdict says `retry_skipped`.
+- **The factory passes the budget left to the review (H2).** A `{budget}` placeholder (or `--max-total-usd`) bounds step 5d; with nothing left the review is recorded as not-run.
+- **Token totals (H6).** The certified review reports input, cache-write, cache-read, output and thinking tokens per call and in total, and `factory-run.json` records them next to the cost.
+- **Repeated integration refusals block the ticket (H5).** A retry carries the refusal text; the same refusal again blocks the ticket instead of spending the remaining retries.
+- **`tickets.js validate` checks the Objects table (H4).** A row whose ID is outside the ticket's own `object_ids` is reported at the cut, not refused later at integration.
+
+### Documentation
+- The README, the plugin guide and the site's installation pages (EN/ES) describe 6.0.4: prerequisites, marketplace installation, updating, installing from a clone or in cloud sessions, and the ways of working. An installation infographic (EN/ES) is in `docs/assets/images/`.
+
 ### Moved to 6.1
-- A test runner for the factory, the cost of the certified review (a third of each run), and #10, deterministic integration and verify per wave.
+- A test runner for the factory, and #10, deterministic integration and verify per wave. The certified review still costs more than any other step; a paid measurement of H7 across several runs is pending.
 
 ### En castellano
 
@@ -43,8 +56,21 @@ Asienta la fábrica tras la medición de la fase 7 (credit-hold y sales-commissi
 **Cambiado**
 - **La fábrica local deja de ser preview.** `factory.js` está disponible, con revisión y firma humana. El disparo por etiqueta de issue sigue en preview hasta que se ejecute en GitHub.
 
+**Revisión certificada: coste y límites (fase 8, Pleo)**
+El run de la fase 8 (78 archivos) mostró que la revisión certificada de BCQuality se llevaba un tercio de cada run, sobre todo por reescribir las mismas fuentes en la caché de prompts.
+- **Una cabecera común en caché (H7).** Los contratos de BCQuality y las fuentes numeradas van una sola vez en el prompt de sistema (`--append-system-prompt-file`); cada llamada lleva solo su parte. En Pleo: certificada, 19/19 hojas, escrituras en caché de 4,4M a 0,6M tokens.
+- **El tope de cada llamada sale del tamaño de su prompt (H1).** Un tope fijo por hoja hizo fallar las 19 hojas en un diff grande. `--budget-per-leaf` queda como mínimo y como forzado; `--dry-run` muestra los mismos topes que reserva el run.
+- **No se reintenta con el mismo tope (H3).** Una llamada que llegó al tope se reintenta una vez con el doble, solo si cabe en lo que queda; si no, el veredicto dice `retry_skipped`.
+- **La fábrica pasa a la revisión el presupuesto que queda (H2).** El marcador `{budget}` (o `--max-total-usd`) limita el paso 5d; sin presupuesto, la revisión queda como not-run.
+- **Totales en tokens (H6).** La revisión certificada informa de tokens de entrada, escritura y lectura de caché, salida y razonamiento por llamada y en total, y `factory-run.json` los anota junto al coste.
+- **Un rechazo de integración repetido bloquea el ticket (H5).** El reintento lleva el texto del rechazo; si el rechazo se repite, el ticket se bloquea en vez de gastar los reintentos que quedan.
+- **`tickets.js validate` revisa la tabla Objects (H4).** Una fila con un ID fuera de los `object_ids` del ticket se detecta en el corte, no en la integración.
+
+**Documentación**
+- El README, la guía del plugin y las páginas de instalación de la web (EN/ES) describen la 6.0.4: requisitos, instalación desde el marketplace, actualización, instalación desde un clon o en sesiones en la nube, y las formas de trabajar. Hay una infografía de instalación (EN/ES) en `docs/assets/images/`.
+
 **Pasa a la 6.1**
-- Un test runner para la fábrica, el coste de la revisión certificada (un tercio de cada run) y la #10, integración y verify deterministas por ola.
+- Un test runner para la fábrica y la #10, integración y verify deterministas por ola. La revisión certificada sigue siendo el paso más caro; falta medir H7 en varios runs de pago.
 
 ## [Claude Code plugin 6.0.3] - 2026-12-03
 

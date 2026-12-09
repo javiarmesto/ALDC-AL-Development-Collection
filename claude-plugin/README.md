@@ -31,6 +31,8 @@ analyzer brakes, listed in this marketplace from `javiarmesto/aldc-verify-plugin
 **bcquality** (Microsoft's BCQuality, from its own marketplace). Add BCQuality's
 marketplace first, or the install stops with *"Is the bcquality marketplace added?"*.
 
+<img src="../docs/assets/images/claude-code-install-en.svg" alt="Install ALDC for Claude Code 6.0.4 in four steps" width="760">
+
 ### 1. From the marketplace (recommended)
 
 In a Claude Code session:
@@ -278,6 +280,8 @@ un compilador AL (`alc.exe` de la extensión AL Language de VS Code en Windows, 
 herramienta dotnet `al` en cualquier plataforma), un proyecto AL con `app.json` y sus
 símbolos en `.alpackages`, y el marketplace de BCQuality. Opcionales: Python 3.9+ para
 Doctor y un sandbox de Business Central. ALDC no instala ninguno de ellos.
+
+<img src="../docs/assets/images/claude-code-install-es.svg" alt="Instala ALDC para Claude Code 6.0.4 en cuatro pasos" width="760">
 
 **Instalación desde el marketplace (recomendada):**
 
