@@ -4,12 +4,36 @@ AI-Native development toolkit for Microsoft Dynamics 365 Business Central.
 This directory is maintained directly as the Claude Code edition of ALDC (see
 [SURFACE.md](SURFACE.md)); runtime rules are in [docs/claude-runtime.md](docs/claude-runtime.md).
 
+**Current version: 6.0.4.** It is the version installed from the marketplace below and the
+one the local factory runs. See the [changelog](../CHANGELOG.md).
+
+## Prerequisites
+
+| Need | Why | Required for |
+| --- | --- | --- |
+| Claude Code CLI, recent (2.1.278 or later) | Plugin dependencies, subagents, hooks; `claude -p` for the factory | Everything |
+| Node.js 20+ on `PATH` | Hooks, `init.js`, the tools under `tools/` (tickets, trace, integrate, factory), the `al-symbols-mcp` server via `npx` | Everything |
+| Git | Branches, worktrees per ticket, file-by-file commits | Conductor and factory |
+| An AL compiler: `alc.exe` from the AL Language extension for VS Code (Windows), or the `al` dotnet tool (`Microsoft.Dynamics.BusinessCentral.Development.Tools`, any platform) | aldc-verify compiles and runs the analyzers; without a compiler every build is reported `not-run` | Compile evidence |
+| An AL project with `app.json` and its symbols in `.alpackages` | Compilation and symbol lookups | Compile evidence |
+| The BCQuality marketplace (`microsoft/BCQuality`) | `aldc` depends on the `bcquality` plugin | Installation |
+| Python 3.9+ | ALDC Doctor (read-only checks) | Optional |
+| A Business Central sandbox | Publishing and running tests stay human- or CI-gated | Optional |
+
+ALDC never installs Node, Python, the compiler or a Business Central environment.
+Network access is used by the MCP servers (`al-mcp-server` through `npx`, Context7 and
+Microsoft Learn).
+
 ## Installation
 
 `aldc` requires two plugins and installs them with it: **aldc-verify** (compile and
 analyzer brakes, listed in this marketplace from `javiarmesto/aldc-verify-plugin`) and
 **bcquality** (Microsoft's BCQuality, from its own marketplace). Add BCQuality's
-marketplace first, or the install stops with *"Is the bcquality marketplace added?"*:
+marketplace first, or the install stops with *"Is the bcquality marketplace added?"*.
+
+### 1. From the marketplace (recommended)
+
+In a Claude Code session:
 
 ```
 /plugin marketplace add microsoft/BCQuality
@@ -17,22 +41,74 @@ marketplace first, or the install stops with *"Is the bcquality marketplace adde
 /plugin install aldc@aldc-marketplace
 ```
 
-If you installed aldc-verify earlier from its own `aldc-verify-dev` marketplace, uninstall
-that copy (`/plugin uninstall aldc-verify@aldc-verify-dev`): with two copies every compile
-gate runs twice, and the session start warns about it.
-
-From a clone, register this directory as a local marketplace:
+Or from a terminal:
 
 ```
-/plugin marketplace add ./claude-plugin
+claude plugin marketplace add microsoft/BCQuality
+claude plugin marketplace add javiarmesto/ALDC-AL-Development-Collection
+claude plugin install aldc@aldc-marketplace
+```
+
+Restart Claude Code after installing. If you installed aldc-verify earlier from its own
+`aldc-verify-dev` marketplace, uninstall that copy
+(`/plugin uninstall aldc-verify@aldc-verify-dev`): with two copies every compile gate runs
+twice, and the session start warns about it.
+
+### 2. Updating an existing installation
+
+```
+claude plugin marketplace update aldc-marketplace
+claude plugin update aldc@aldc-marketplace
+```
+
+Open a new session and check that `/plugin` shows `aldc` 6.0.4. The project files copied by
+`/aldc:al-initialize` (rules, `CLAUDE.md`) are updated separately: run it again and review
+the preview.
+
+### 3. From a clone
+
+Register the clone as a local marketplace. The repository root also lists `aldc-extras`
+and `aldc-verify`:
+
+```
+git clone https://github.com/javiarmesto/ALDC-AL-Development-Collection.git
+/plugin marketplace add ./ALDC-AL-Development-Collection
 /plugin install aldc@aldc-marketplace
 ```
 
-Verify with `/plugin`, the actual Agent catalog and `/`. Claude 2.1.278 removed the `/agents` wizard. You should see 8 agents,
-8 entry skills (7 roles and `/aldc:tickets`), 5 workflow skills and 12 knowledge skills, all
-prefixed `aldc:`. Plugin loading,
-tool availability and any Business Central operation still need local
-verification; installation certifies none of them.
+To try a checkout for one session without installing it, use
+`claude --plugin-dir <clone>/claude-plugin`. Do not load it next to an installed copy of
+`aldc`.
+
+### 4. Cloud and headless sessions
+
+Plugins declared in a repository's `.claude/settings.json` are not installed in cloud
+sessions (claude.ai/code) or in `claude -p`. Put the `claude plugin marketplace add` and
+`claude plugin install` lines of option 1 in the environment's setup script. The factory's
+GitHub workflow (`templates/github/aldc-factory.yml`) already does this on its runner.
+
+### Check the installation
+
+Verify with `/plugin`, the actual Agent catalog and `/`. Claude 2.1.278 removed the `/agents`
+wizard. You should see 8 agents, 8 entry skills (7 roles and `/aldc:tickets`), 5 workflow
+skills and 12 knowledge skills, all prefixed `aldc:`, plus `/aldc-verify:*` and
+`/bcquality:*`. Plugin loading, tool availability and any Business Central operation still
+need local verification; installation certifies none of them.
+
+## Ways of working
+
+| Mode | Commands | Human gates |
+| --- | --- | --- |
+| Guided, by role | `/aldc:architect` → `/aldc:spec` → `/aldc:tickets` → `/aldc:conduct <req>` | Design, spec, ticket cut and each review |
+| Direct, small change | `/aldc:develop` then `/aldc:review` | Your review of the increment |
+| Read-only analysis | `/aldc:audit` (static) and `/aldc:triage` (from a symptom) | None: they never edit code |
+| Unattended factory | `node tools/factory/factory.js <req>` (see [Unattended factory](#unattended-factory)) | Spec approval before, `signoff` list and branch review after |
+| Factory from GitHub (preview) | Label an issue `aldc-factory` | Draft PR review |
+
+`aldc.yaml` sets the autonomy (`autonomy.gates`: `human` stops at every gate;
+`pre-approved` means the requester approved in advance and each gate is recorded instead of
+asked; override per run with `ALDC_GATES`) and the test runner. Without a test runner, tests are compiled,
+not run, and reported as not-run.
 
 ## Optional: aldc-extras
 
@@ -190,8 +266,38 @@ saves the returned Audit-Report under `.claude/audits/` itself.
 
 ## Requirements
 
-Claude Code CLI, Node 20+, and — for AL compilation — the AL command-line tool.
-Publishing, running tests and debugging remain human- or CI-gated steps.
+See [Prerequisites](#prerequisites). Publishing, running tests and debugging remain human- or
+CI-gated steps.
+
+## En castellano
+
+**Versión actual: 6.0.4**, la que instala el marketplace y la que ejecuta la fábrica local.
+
+**Requisitos.** Claude Code CLI reciente (2.1.278 o posterior), Node.js 20+ en el `PATH`, Git,
+un compilador AL (`alc.exe` de la extensión AL Language de VS Code en Windows, o la
+herramienta dotnet `al` en cualquier plataforma), un proyecto AL con `app.json` y sus
+símbolos en `.alpackages`, y el marketplace de BCQuality. Opcionales: Python 3.9+ para
+Doctor y un sandbox de Business Central. ALDC no instala ninguno de ellos.
+
+**Instalación desde el marketplace (recomendada):**
+
+```
+claude plugin marketplace add microsoft/BCQuality
+claude plugin marketplace add javiarmesto/ALDC-AL-Development-Collection
+claude plugin install aldc@aldc-marketplace
+```
+
+Reinicia Claude Code y ejecuta `/aldc:al-initialize` en el proyecto. Para actualizar:
+`claude plugin marketplace update aldc-marketplace` y `claude plugin update aldc@aldc-marketplace`.
+Desde un clon: `/plugin marketplace add ./ALDC-AL-Development-Collection`; para probarlo una
+sesión sin instalar: `claude --plugin-dir <clon>/claude-plugin`. En sesiones en la nube o
+`claude -p`, pon las líneas de instalación en el script de preparación del entorno.
+
+**Formas de trabajar.** Guiada por roles (`/aldc:architect` → `/aldc:spec` →
+`/aldc:tickets` → `/aldc:conduct`), directa para cambios pequeños (`/aldc:develop` y
+`/aldc:review`), análisis sin editar (`/aldc:audit`, `/aldc:triage`) y fábrica desatendida
+(`node tools/factory/factory.js <req>`), con aprobación humana de la spec antes y revisión de
+la lista `signoff` y de la rama después. El disparo desde una issue de GitHub sigue en preview.
 
 ## License
 
