@@ -136,9 +136,15 @@ each assigned to the test codeunit it will live in (IDs from §2).
 
 {One line "none — no user-facing change" when nothing a user sees changes; otherwise:}
 
-| Page (`guides/functional/<lang>/`) | Add/Change | What it must cover | Tutorial |
-|------------------------------------|------------|--------------------|----------|
-| `{workflow}.md` | {Add\|Change} | {fields, actions, messages the user meets} | {Tutorial: come … \| none} |
+| Guide | Page | Add/Change | What it must cover | Tutorial |
+|-------|------|------------|--------------------|----------|
+| internal | `guides/functional/<lang>/{workflow}.md` | {Add\|Change} | {fields, actions, messages, rules, limits of the version, diagram} | {Tutorial: come … \| none} |
+| customer | `guides/customer/<lang>/{task}.md` | {Add\|Change} | {what the user can now do; the requirement it adds, if any} | {Tutorial: come … \| none} |
+| partner | `guides/developer/en-US/articles/{events\|public-api\|flows}.md` | {Add\|Change} | {new or changed event, public procedure, flow} | — |
+
+{internal: one row per user-facing workflow the feature adds or alters, always. customer: only
+when what the customer sees or does changes (Global app; a PTE only if it has a customer
+guide). partner: only when the surface another extension can reach changes (Global app).}
 
 | Recording (`app-pagescripting/`) | Scenario | Starts from | Must show | Recorded by |
 |----------------------------------|----------|-------------|-----------|-------------|
@@ -170,7 +176,8 @@ each assigned to the test codeunit it will live in (IDs from §2).
   that object type — at every complexity tier. Most features touch 2-4 of the 5.
 - Complexity controls depth **within** applicable sections: LOW may condense §§4-8 to bullets
   and omit §Decisions and §12.
-- **Documentation** is never omitted: it is one line when nothing user-facing changes. It is
+- **Documentation** is never omitted: it is one line when nothing user-facing changes and
+  nothing a partner can reach changes. A user-facing change always has its internal row. It is
   what al-conductor's docs work package writes from; a recording listed here is an input the
   plan waits for, not a gate.
 - IDs and field numbers are real values, never `TBD`.

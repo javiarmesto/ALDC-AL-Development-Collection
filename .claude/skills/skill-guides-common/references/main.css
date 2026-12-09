@@ -130,10 +130,45 @@ a {
   color: #ffffff !important;
 }
 
-.navbar-brand img {
+.navbar .navbar-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.navbar-brand img,
+.navbar-brand img#logo {
+  width: 36px;
+  height: 36px;
   max-height: 36px;
-  width: auto;
-  border-radius: 8px;
+  margin: 0;
+  object-fit: cover;
+  object-position: center;
+  border-radius: 22%;
+  background: transparent;
+  flex: 0 0 auto;
+}
+
+/* ── Way back (dsc-nav.js) and the parent link under the page title ── */
+.dsc-back {
+  position: sticky;
+  top: 0.5rem;
+  z-index: 5;
+  margin: 0 0 1rem 0;
+}
+
+.dsc-back a {
+  display: inline-block;
+  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--bs-border-color);
+  border-radius: 999px;
+  background: var(--bs-body-bg);
+  font-size: 0.875rem;
+  text-decoration: none;
+}
+
+.dsc-back a:hover {
+  text-decoration: underline;
 }
 
 /* ── Sidebar header / filter ── */

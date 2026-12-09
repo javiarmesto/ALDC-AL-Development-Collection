@@ -13,7 +13,8 @@ description: >
 
 # Developer Internals Documentation — docfx (PTE apps)
 
-> Brand CSS template: `references/main.css`
+> Load `bc-dev:skill-guides-common` first: the three guides and their readers, the layout,
+> the brand CSS (`main.css`) and the diagram rules live there.
 > Agent-assisted sweep guide: `references/agent-sweep-guide.md`
 
 ---
@@ -233,22 +234,43 @@ Before running `docfx build`, verify:
 
 ## Phase 2 — Scaffold and build
 
+### Languages
+
+The internals pages are **drafted in Italian** in `guides/developer/it-IT/` (same structure,
+`docfx.json` from the shared base) and the project manager validates that draft; only then
+are they translated into `guides/developer/en-US/` (`bc-dev:skill-guides-common` § *The
+process*). Your caller says which pass you are in (`language: it-IT` or `language: en-US`).
+AL names and code are never translated. The paths below show `en-US`; in the Italian pass
+read them as `it-IT`.
+
+### Links
+
+Every page except `index.md` has the parent link under its title, and the site carries
+`dsc-nav.js` (`skill-guides-common` § *Links: there is always a way back*).
+
+### Diagrams
+
+Every subsystem page whose flow has more than three steps or a decision carries a Mermaid
+diagram, and `data-model.md` an `erDiagram`, following
+`skill-guides-common/references/diagrams.md` (the partner-guide column: AL names, English).
+Draw them from the code, in the same pass that writes the page.
+
 ### Folder skeleton
 
 Unlike `skill-aldoc`, there is no `aldoc init` to scaffold this folder — create it directly if
-it doesn't already exist. **Check first** — if `docs\developer\en-US\` already exists (e.g. from
+it doesn't already exist. **Check first** — if `guides\developer\en-US\` already exists (e.g. from
 a prior run of this skill, or because the app was previously AppSource and is now PTE), reuse it
 and only add/update the `internals\` pages; do not overwrite `docfx.json`/`toc.yml`/`index.md`/
 `template\` unless they're missing.
 
 ```powershell
-$docs = "C:\<repo>\docs\developer\en-US"
+$docs = "C:\<repo>\guides\developer\en-US"
 New-Item -ItemType Directory -Force "$docs\internals"
 New-Item -ItemType Directory -Force "$docs\template\ContentTemplate\public"
 ```
 
 `docfx.json` (create if absent — note the `template` path is **local**, not `../`, since this
-file lives directly inside `docs\developer\en-US\`, matching what `aldoc init` would have
+file lives directly inside `guides\developer\en-US\`, matching what `aldoc init` would have
 produced structurally for the same folder):
 
 ```json
@@ -366,18 +388,18 @@ If not found, **ask the user** before proceeding.
 
 ```powershell
 Copy-Item "C:\<repo>\app\Source\Media\<app-icon>.png" `
-          "C:\<repo>\docs\developer\en-US\template\ContentTemplate\public\<app-icon>.png"
+          "C:\<repo>\guides\developer\en-US\template\ContentTemplate\public\<app-icon>.png"
 ```
 
 ### Copy `main.css`
 
-The brand CSS is bundled with this skill at `references/main.css` — the same starting theme used
-by `skill-aldoc` and `skill-functional-docfx`. Adapt the colour variables in `:root` and
+The brand CSS is `references/main.css` of `bc-dev:skill-guides-common` — one copy for every
+site of the app. Adapt the colour variables in `:root` and
 `[data-bs-theme="dark"]` for the target extension's palette.
 
 ```powershell
-Copy-Item "<skill-references>\main.css" `
-          "C:\<repo>\docs\developer\en-US\template\ContentTemplate\public\main.css"
+Copy-Item "<skill-guides-common>\references\main.css" `
+          "C:\<repo>\guides\developer\en-US\template\ContentTemplate\public\main.css"
 ```
 
 > **Note**: if this app was ever AppSource and had `skill-aldoc` run against it, this folder and
@@ -415,7 +437,7 @@ adapted here to produce technical subsystem summaries instead of auditing XML do
 | `docfx serve` shows file browser | `_site` path not specified | `docfx serve "...\_site" -p 9091` |
 | Port already in use | Another docfx preview running | Use a different `-p` port |
 | Logo not showing | Icon not in `template\ContentTemplate\public\` or wrong filename in `docfx.json` | Verify `_appLogoPath` matches the actual filename |
-| CSS not applied | `main.css` missing, or `template` array in `docfx.json` doesn't point locally | Since this file lives inside `docs\developer\en-US\`, the template path is `template/ContentTemplate` (no `../`) |
+| CSS not applied | `main.css` missing, or `template` array in `docfx.json` doesn't point locally | Since this file lives inside `guides\developer\en-US\`, the template path is `template/ContentTemplate` (no `../`) |
 | Page missing from nav | `.md` file exists under `internals\` but not in `toc.yml` | Add entry to `toc.yml` |
 | Build error on missing file | `toc.yml` references a page that doesn't exist yet | Create the file or remove the `toc.yml` entry |
 | Both this skill and `skill-aldoc` seem to apply | App type is ambiguous or was misdetected | Re-check `app.json` `idRanges` — AppSource/Global uses `skill-aldoc`, PTE uses this skill. Never run both against the same app. |

@@ -1,6 +1,6 @@
 {
   "name": "bc-dev",
-  "version": "10.15.1",
+  "version": "10.16.0",
   "description": "AL agents (incl. on-demand triage + dredd audit) + TDD subagents, skills, and workflows for BC extension development with TDD, BCQuality-guided implementation and review, event-driven architecture, and HITL gates.",
   "author": {
     "name": "DSC Group"

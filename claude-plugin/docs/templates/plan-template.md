@@ -22,7 +22,7 @@ and continues after the last logged wave. Replace placeholders; drop sections th
 | WP-2 | Posting logic | 2 | WP-1 | `app/src/Feature/Posting/**`, `app-test/src/Feature/Posting/**` | Codeunit 50110 "…" | 50210 "…" | events, performance | full |
 | WP-D | Docs | one wave behind | — | `guides/**` | — | — | docs | none |
 
-**Docs (WP-D):** {pages to add/change · tutorials} · **Recordings:** {`file.yml` → developer | consultant: name; … | none}
+**Docs (WP-D):** {internal: pages · customer: pages · partner: articles · tutorials} · **Recordings:** {`file.yml` → developer | consultant: name; … | none}
 
 **Shared single-writer files** (applied by the conductor per wave, never by a WP):
 permission sets, `app/app.json`, `app-test/app.json`, `Translations/*.xlf`, `.vscode/*`.

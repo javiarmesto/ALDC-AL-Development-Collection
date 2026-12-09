@@ -203,12 +203,12 @@ enum 50000 "My Source Type"
 
 ### First-time initialisation
 
-Run `aldoc init` only when setting up the `docs\` folder for the first time, or after upgrading the AL extension to a new major version. Under normal circumstances, skip `init` and go straight to Step 2.
+Run `aldoc init` only when setting up the `guides\developer\en-US\` folder for the first time, or after upgrading the AL extension to a new major version. Under normal circumstances, skip `init` and go straight to Step 2.
 
 ```powershell
 $aldoc = "C:\Users\<username>\.vscode\extensions\ms-dynamics-smb.al-<version>\bin\win32\aldoc.exe"
 $app   = "C:\<repo>\app\<Publisher>_<Name>_<version>.app"
-$docs  = "C:\<repo>\docs\developer\en-US"
+$docs  = "C:\<repo>\guides\developer\en-US"
 
 & $aldoc init -o $docs -T $app
 ```
@@ -226,7 +226,7 @@ Get-ChildItem "C:\<repo>\app\*.app" | Sort-Object Name
 ```powershell
 $aldoc = "C:\Users\<username>\.vscode\extensions\ms-dynamics-smb.al-<version>\bin\win32\aldoc.exe"
 $app   = "C:\<repo>\app\<Publisher>_<Name>_<version>.app"
-$docs  = "C:\<repo>\docs\developer\en-US"
+$docs  = "C:\<repo>\guides\developer\en-US"
 $pkgs  = "C:\<repo>\app\.alpackages"
 
 & $aldoc build -s $app -o $docs -c $pkgs
@@ -241,10 +241,10 @@ docfx build "$docs\docfx.json"
 ### Step 4 — Preview locally
 
 ```powershell
-docfx serve "$docs\_site" -p 8080
+docfx serve "$docs\_site" -p 9090
 ```
 
-Open http://localhost:8080
+Open http://localhost:9090
 
 ---
 

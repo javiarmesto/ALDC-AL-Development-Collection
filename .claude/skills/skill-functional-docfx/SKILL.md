@@ -1,29 +1,39 @@
 ---
 name: functional-doc-docfx
 description: >
-  Full workflow for creating functional end-user documentation for DSC Group Business Central
-  AppSource extensions, published as a bilingual (it-IT + en-US) static site using docfx.
-  Use this skill whenever the user mentions: writing functional docs, user documentation,
-  documenting an app for end users, docfx functional site, writing a feature page, setup
-  documentation, workflow documentation, or building the functional reference for a BC extension.
+  Full workflow for writing the internal functional guide of a DSC Group Business Central
+  extension: the guide DSC consultants study to learn the product and the logic rules behind
+  every function, published as a bilingual (it-IT + en-US) docfx site under guides/functional/.
+  Covers every area of the app with rules, edge cases, limits of the version, diagnostics, flow
+  diagrams and tutorials with screenshots. Use this skill whenever the user mentions: writing
+  functional docs, the internal guide, the consultants' guide, documenting how a feature works,
+  docfx functional site, writing a feature page, setup documentation, workflow documentation.
   Also trigger when the user asks how to structure the toc.yml, what pages to write, how to
-  document a setup table for non-technical users, or how to build and preview the functional site.
-  Also covers tutorial screenshots: capture markers, Page Scripting recordings, bc-tutorial-kit
-  capture and review ('aggiorna il tutorial', 'screenshot del tutorial', 'cattura le schermate').
+  document a setup table, or how to build and preview the functional site. Also covers tutorial
+  screenshots: capture markers, Page Scripting recordings, bc-tutorial-kit capture and review
+  ('aggiorna il tutorial', 'screenshot del tutorial', 'cattura le schermate'). For the simplified
+  guide customers and AppSource prospects read, use skill-customer-docfx instead.
 ---
 
-# Functional Documentation — docfx (Bilingual)
+# Internal functional guide — docfx (bilingual)
 
-> Brand CSS template: `references/main.css`
-> docfx.json reference template: `references/docfx-template.json`
+> Load `bc-dev:skill-guides-common` first: the three guides and their readers, the layout,
+> the docfx base (`docfx-base.json`, `main.css`) and the diagram rules live there.
 
 ---
 
 ## Overview
 
-Functional docs are written entirely in Markdown — no aldoc, no XML comments. All content is
-authored manually by reading the AL source and mapping every user-facing workflow into plain
-language for non-technical BC users.
+This is the **internal guide**: the one DSC consultants read to study the product before they
+implement or support it. It is complete and frank: every area of the app, the logic rules
+behind each function, the edge cases, what the current version does not do, and how to
+diagnose a problem. It is **not** the guide customers read: that one is derived from this
+guide by `bc-dev:skill-customer-docfx`, so what is written here must be true and verified
+against the code.
+
+It is written entirely in Markdown — no aldoc, no XML comments. All content is authored by
+reading the AL source and mapping every user-facing workflow into the language of a functional
+consultant.
 
 Every app gets **two parallel sites**, built independently:
 
@@ -46,18 +56,15 @@ guides/functional/
     └── *.md
 ```
 
-Both language variants are written in the **same session**. Write all Italian content first,
-then produce the full English equivalent. Content must match exactly — same pages, same sections,
-same level of detail.
+**Italian first, alone.** The guide is drafted in Italian only and the project manager
+validates that draft (`bc-dev:skill-guides-common` § *The process*). The English site is
+written **only after that validation**, as a translation of the validated Italian pages: same
+pages, same sections, same level of detail. Your caller tells you which of the two you are
+doing: `language: it-IT` (write or update the Italian pages; do not create or touch `en-US/`)
+or `language: en-US` (translate; do not change the Italian pages).
 
-The functional site shares the developer site's CSS template folder:
-```
-template path in docfx.json → "../../developer/en-US/template/ContentTemplate"
-```
-No separate template folder is needed. (The extra `../` and the `en-US` segment matter: from
-`guides/functional/it-IT/docfx.json` it's two levels up to `guides/`, then down through
-`developer/en-US/template/ContentTemplate` — the developer site's own English-only locale
-folder, created by `skill-aldoc` or `skill-developer-docfx`.)
+Each site is self-contained: its `docfx.json` is a copy of the shared base and its `public/`
+folder holds its own `main.css` and icon. It does not depend on the developer site.
 
 ---
 
@@ -95,6 +102,16 @@ For each workflow (and for the setup), also extract what its tutorial needs (Pha
   a status change, a file)
 - The user-facing texts it can show: `Message`, `Confirm` and `Error` labels along the path
 
+And what the consultant needs beyond the tutorial:
+- The **logic rules**: every condition that decides whether something happens (eligibility
+  checks, `if` branches on setup fields, filters on the records processed, limits and retries)
+- The **flow**: the order of the steps the code runs, and where it branches (it becomes the
+  page's diagram)
+- The **limits of this version**: a field that has no effect, an option that is not handled, a
+  status that never changes, a case the code skips
+- The **traces** a consultant can check when something goes wrong: log pages, status fields,
+  queue entries, error texts
+
 If anything is ambiguous from the AL alone (business meaning of a field, when an action should
 be used), ask the user before proceeding. Do not invent business context.
 
@@ -108,6 +125,7 @@ A mental (or written) inventory:
 [ ] Supporting list/card pages the user navigates to
 [ ] Reports
 [ ] Any integration points visible to the user (e.g. FactBoxes, related pages)
+[ ] For each workflow: rules, flow, limits of this version, traces for diagnostics
 ```
 
 This inventory becomes the site map in Phase 2.
@@ -184,18 +202,26 @@ Workflow page filenames use lowercase kebab-case, language-neutral (same filenam
 
 ## Phase 3 — Write all Markdown content
 
-Write the full Italian site first, then the full English site. Do not interleave languages.
+Write the Italian site. The English site is a separate, later pass (see *English pass* below),
+never part of the same one.
 
 ### Writing standard
 
-Audience: BC end users who are **not developers**. They know the BC UI but may not know this
-specific extension.
+Audience: **DSC functional consultants**. They know Business Central well and are not
+developers. They need to understand this extension well enough to configure it, explain it to
+a customer and find out why something did not happen.
 
 Rules:
-- Plain language. No AL terms, no object names, no technical identifiers.
+- Say what the code does, including what it does not do. Never soften or omit a limit: this
+  guide is where it is recorded.
+- The language of a functional consultant. No AL terms and no object names in running text.
 - Field names as they appear in the BC UI (Caption), wrapped in **bold**.
 - Action names as they appear in the BC UI, wrapped in **bold**.
-- No field numbers, no table IDs, no codeunit names.
+- A technical identifier the consultant really needs (the object ID to put in a job queue
+  entry, a permission set name, an operation code to filter a log) goes in a
+  `> **Riferimenti tecnici:**` / `> **Technical references:**` box, never in the sentence.
+- State a rule as a rule: condition, then outcome ("Se il contatto non ha email, non viene
+  accodato"). One rule per bullet.
 - Step-by-step procedures use numbered lists.
 - Every workflow page and `setup.md` teach by example: each one carries a **tutorial** section
   (see the templates below) that walks one concrete, realistic case from the starting page to a
@@ -203,13 +229,15 @@ Rules:
   values to type, the action to choose, what the user sees at the end and where to check it.
 - Notes and warnings use blockquotes: `> **Nota:** ...` / `> **Note:** ...`
 - Each page must be self-contained — a user landing on it directly must understand the context.
+- Every page except `index.md` has the parent link on the line under its title
+  (`skill-guides-common` § *Links: there is always a way back*).
 
 ### Page templates
 
 #### index.md (landing page)
 
 ```markdown
-# [App Name] — Documentazione Funzionale
+# [App Name] — Guida interna
 
 [App Name] è un'estensione per Microsoft Dynamics 365 Business Central sviluppata da DSC Group Srl
 che [breve descrizione funzionale in linguaggio utente — cosa fa, quale problema risolve].
@@ -275,10 +303,26 @@ in the order the user must do it — including any page outside setup that must 
 
 #### Workflow page ([workflow-name].md)
 
-```markdown
+````markdown
 # [Nome del workflow — come appare all'utente]
 
 [Paragrafo introduttivo: cosa fa questo workflow, quando si usa, quale risultato produce.]
+
+## Come funziona
+
+[Due o tre frasi sul percorso, poi lo schema di flusso (regole in
+`skill-guides-common/references/diagrams.md`).]
+
+```mermaid
+flowchart TD
+    A["Primo passo"] --> B{"Condizione?"}
+    B -- Sì --> C["Esito"]
+    B -- No --> D["Esito alternativo"]
+```
+
+## Regole
+
+- [Una regola per punto: condizione, poi esito. Comprende i casi limite.]
 
 ## Prerequisiti
 
@@ -323,7 +367,34 @@ movimento, campo da guardare.]
 | **[Nome azione]** | [Cosa fa, quando usarla.] |
 
 > **Nota:** [Comportamenti particolari, vincoli, o avvertenze.]
-```
+
+## Limiti di questa versione
+
+- [Cosa la versione attuale non fa o fa solo in parte, e cosa comporta per l'utente.]
+
+## Diagnostica
+
+| Sintomo | Dove guardare | Cosa fare |
+|---|---|---|
+| [Cosa nota l'utente] | [Pagina, campo, filtro] | [Come correggere] |
+
+> **Riferimenti tecnici:** [Solo gli identificativi che servono al consulente.]
+````
+
+Section rules:
+- **Come funziona** — required when the process has more than three steps or a decision; the
+  diagram follows `diagrams.md`. A simple page (a list, a role centre) has no diagram.
+- **Regole** — required on every workflow page. Read them from the code, never from the spec.
+- **Limiti di questa versione** — one place per page for everything the version does not do,
+  instead of notes scattered in the text. When the code fixes a limit, delete its line in both
+  languages. No limits → no section.
+- **Diagnostica** — what a consultant checks when the workflow did not do what was expected.
+- English site: `## How it works`, `## Rules`, `## Limits of this version`, `## Diagnostics`
+  (columns *Symptom* / *Where to look* / *What to do*), `> **Technical references:**`.
+
+`skill-customer-docfx` drops *Regole* (beyond what the user must know), *Limiti di questa
+versione*, *Diagnostica* and the technical-references boxes when it derives the customer
+guide. Keeping that content inside those sections is what makes the derivation safe.
 
 Omit any section that is genuinely empty (e.g. no actions on a read-only list page).
 Do not add empty placeholder sections. The tutorial is the exception: every workflow page has one.
@@ -337,6 +408,10 @@ Tutorial rules:
 - **Concrete values** — every step that fills a field gives the example value in `code`. For
   standard BC records (customers, items, locations) use the CRONUS demo company's data; for this
   app's own records invent plausible values; for option/enum fields use a real option caption.
+- **No secret values** — an API key, password, token or secret is never an example value, not
+  even an invented one: the step says "incolla la tua chiave API" and, if the form matters,
+  shows it masked (`PROD-xxxxxxxxxxxxxxxxxxxxxxxxxxxx`). See `skill-guides-common` § *Secrets
+  are never written*.
 - **Start from search** — step 1 always opens the starting page, even if it seems obvious.
 - **Messages from the source** — copy `Confirm` and `Error` texts from their labels, translated
   in the en-US site; derive the "Se qualcosa va storto" rows from the `Error`/`TestField` calls on
@@ -389,102 +464,41 @@ and any setup dependency that is easy to misconfigure.
 
 ---
 
-## Phase 4 — docfx.json
+### English pass (only after the PM validated the Italian)
 
-Copy the template below for each language variant. Update the four metadata values.
-The template path `../../developer/en-US/template/ContentTemplate` assumes the standard repo
-structure where `guides/functional/` and `guides/developer/` are siblings under `guides/` — at the
-repo root, one level back from `app/`, never nested inside it — and that
-the developer site lives in its own `en-US` locale folder (two levels up from
-`guides/functional/{it-IT,en-US}/`, then down into `developer/en-US/`).
-
-```json
-{
-    "build": {
-        "content": [
-            {
-                "files": [
-                    "*.md",
-                    "toc.yml"
-                ]
-            }
-        ],
-        "resource": [
-            {
-                "files": [
-                    "images/**",
-                    "public/**",
-                    "favicon.ico",
-                    "logo.svg"
-                ]
-            }
-        ],
-        "dest": "_site",
-        "globalMetadata": {
-            "_appName": "[App Name]",
-            "_appTitle": "[App Name] — Documentazione Funzionale",
-            "_appFooter": "&copy; DSC Group Srl &nbsp;|&nbsp; Realizzato con <a href=\"https://dotnet.github.io/docfx\">DocFx</a>",
-            "_appLogoPath": "public/[app-icon].png",
-            "_appFavIconPath": "public/[app-icon].png",
-            "_enableSearch": true,
-            "_disableTocFilter": false,
-            "_disableToc": false,
-            "_noindex": false,
-            "_disableNextArticle": true
-        },
-        "fileMetadataFiles": [],
-        "template": [
-            "default",
-            "modern",
-            "../../developer/en-US/template/ContentTemplate"
-        ],
-        "postProcessors": [],
-        "markdownEngineName": "markdig",
-        "noLangKeyword": false,
-        "keepFileLink": false,
-        "cleanupCacheHistory": false,
-        "disableGitFeatures": true
-    }
-}
-```
-
-For `en-US`, change `_appTitle` to `"[App Name] — Functional Documentation"` and
-`_appFooter` to `"&copy; DSC Group Srl &nbsp;|&nbsp; Made with <a href=\"https://dotnet.github.io/docfx\">DocFx</a>"`.
+Translate each validated Italian page into `en-US/` with the same file name. Take every UI
+name from the AL `Caption` (the `<source>` of the it-IT XLF maps Italian back to English);
+standard Business Central captions use Microsoft's English names. Keep the diagrams' nodes and
+arrows, translate their labels. Copy each capture marker with its keys; `pins`, `menu` and
+`focus` take the English captions. Then run
+`python "${CLAUDE_PLUGIN_ROOT}/tools/docs/check_guide_parity.py" guides/functional` and fix
+every mismatch. Do not improve or correct content while translating: a mistake you find in
+the Italian page goes in your report.
 
 ---
 
-## Phase 5 — Icon and CSS
+## Phase 4 — docfx.json, icon and CSS
 
-### Find the app icon
+Follow `bc-dev:skill-guides-common` § *docfx: one base for every site*, for the language you
+are writing:
 
-Look here first:
-```
-<repo>\app\Source\Media\     ← .png or .svg
-```
+- copy its `references/docfx-base.json` to `guides/functional/<lang>/docfx.json` and set
+  `_appName`, `_appTitle` (`[App Name] — Guida interna` / `[App Name] — Internal guide`),
+  `_appLogoPath` and `_appFavIconPath`;
+- set `_lang` (`it` or `en`);
+- copy its `references/main.css`, `references/main.js` and `references/dsc-nav.js` to
+  `guides/functional/<lang>/public/` and adapt the colour variables of `main.css` to the app's
+  palette;
+- copy the app icon to `guides/functional/<lang>/public/`. If the icon is not in
+  `app/Source/Media/` or at the `logo` path of `app.json`, **ask the user**.
 
-If not found, **ask the user** before proceeding.
+---
 
-Copy to both language variants:
-```powershell
-$icon = "C:\<repo>\app\Source\Media\<app-icon>.png"
-Copy-Item $icon "C:\<repo>\docs\functional\it-IT\public\<app-icon>.png"
-Copy-Item $icon "C:\<repo>\docs\functional\en-US\public\<app-icon>.png"
-```
+## Phase 5 — Diagrams
 
-### Copy main.css
-
-The brand CSS is bundled with this skill at `references/main.css`.
-Adapt the colour variables in `:root` and `[data-bs-theme="dark"]` for the app's palette.
-
-```powershell
-$css = "<skill-references>\main.css"
-Copy-Item $css "C:\<repo>\docs\functional\it-IT\public\main.css"
-Copy-Item $css "C:\<repo>\docs\functional\en-US\public\main.css"
-```
-
-The shared developer template folder (`guides/developer/en-US/template/ContentTemplate`) already
-contains its own `main.css` for the developer site — do not overwrite it.
-The functional sites each carry their own copy in their own `public\` folder.
+For every workflow page with a *Come funziona* section, draw the flow from the code you read
+in Phase 1, following `skill-guides-common/references/diagrams.md`. Same nodes and arrows in
+both languages, labels translated.
 
 ---
 
@@ -492,15 +506,16 @@ The functional sites each carry their own copy in their own `public\` folder.
 
 ```powershell
 # Italian site
-docfx build "C:\<repo>\docs\functional\it-IT\docfx.json"
-docfx serve "C:\<repo>\docs\functional\it-IT\_site" -p 8081
+docfx build "C:\<repo>\guides\functional\it-IT\docfx.json"
+docfx serve "C:\<repo>\guides\functional\it-IT\_site" -p 8081
 
 # English site
-docfx build "C:\<repo>\docs\functional\en-US\docfx.json"
-docfx serve "C:\<repo>\docs\functional\en-US\_site" -p 8082
+docfx build "C:\<repo>\guides\functional\en-US\docfx.json"
+docfx serve "C:\<repo>\guides\functional\en-US\_site" -p 8082
 ```
 
-Use different ports if previewing both simultaneously.
+Use different ports if previewing both simultaneously. Open every page that has a diagram: a
+Mermaid syntax error shows on the page, not in the build output.
 
 ---
 
@@ -625,16 +640,19 @@ generated. The only edits the kit makes to a page are the image line under a mar
 - [ ] `setup.md` has a first-time configuration tutorial
 - [ ] Every tutorial has a scenario, example values in each data-entry step, step 1 opening the page from search, an expected result and a way to check it
 - [ ] Tutorial messages (confirmations, errors) match the AL labels, translated in the en-US site
-- [ ] No AL object names, field numbers, or technical identifiers appear in the content
+- [ ] Every workflow page has its rules, read from the code; a process with more than three steps or a decision has a flow diagram that renders
+- [ ] Every limit of the version is under "Limiti di questa versione" on its page, not scattered in the text
+- [ ] No AL object names, field numbers, or technical identifiers in running text: the ones a consultant needs are in a "Riferimenti tecnici" box
 - [ ] Field and action names match exactly what appears in the BC UI (Caption values)
 - [ ] FAQ entries cover enum fields, conditional behaviour, and common error conditions
-- [ ] `changelog.md` placeholder is present in both language variants
-- [ ] Both `it-IT` and `en-US` sites have the same set of `.md` files and matching `toc.yml` structure
-- [ ] Content in both languages is equivalent — no section present in one but missing in the other
-- [ ] Icon found and copied to `public\` in both language folders
-- [ ] `main.css` copied and colour variables adapted for this app's palette
-- [ ] `docfx.json` metadata updated (app name, title, footer, logo path) for both variants
-- [ ] `images\` folder exists in both sites
+- [ ] `changelog.md` placeholder is present
+- [ ] Every page except `index.md` has the parent link under its title; `main.js` and `dsc-nav.js` are in `public\`; `_lang` is set
+- [ ] Italian pass: `en-US/` was not created or touched
+- [ ] English pass: the parity check prints `0 differences`, and no Italian page was changed
+- [ ] Icon found and copied to `public\` of the language being written
+- [ ] `main.css` copied from `skill-guides-common` and colour variables adapted for this app's palette
+- [ ] `docfx.json` copied from the shared base, metadata updated; no path points outside the site's own folder
+- [ ] `images\` folder exists
 - [ ] Tutorial steps that need a screenshot carry a capture marker (Phase 7), and
   `bc-tutorial validate guides/functional` shows 0 errors
 
@@ -646,6 +664,7 @@ generated. The only edits the kit makes to a page are the image line under a mar
 |---|---|---|
 | `docfx serve` shows file browser | `_site` path not specified | `docfx serve "...\it-IT\_site" -p 8081` |
 | Logo not showing | Icon not in `public\` or wrong filename in `docfx.json` | Verify `_appLogoPath` matches the actual filename |
-| CSS not applied | `main.css` missing from `public\` or template path wrong | Check `public\main.css` exists; verify `template` array in `docfx.json` points to `../../developer/en-US/template/ContentTemplate` |
+| CSS not applied | `main.css` missing from `public\`, or `public/**` missing from `resource` | Check `public\main.css` exists and `docfx.json` matches the shared base |
+| Diagram shows as text | Mermaid syntax error, or `modern` missing from `template` | Quote labels with punctuation; check the `template` array is `default`, `modern` |
 | Page missing from nav | `.md` file exists but not in `toc.yml` | Add entry to `toc.yml` |
 | Build error on missing file | `toc.yml` references a `.md` that does not exist yet | Create the file or remove the `toc.yml` entry |

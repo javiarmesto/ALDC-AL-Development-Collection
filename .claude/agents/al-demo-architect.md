@@ -89,7 +89,7 @@ Gather sources in this order, using what's available — don't block on any sing
    action is a use case step, a permission set boundary is an actor, a workflow
    codeunit's event chain is a process.
 2. **Existing functional docs**, if the app already has them — `guides/functional/` at the
-   **repo root** (sibling of `app/`, produced by `skill-functional-docfx` / `skill-aldoc`) —
+   **repo root** (sibling of `app/`, the internal guide produced by `skill-functional-docfx`) —
    reuse their feature/persona language instead of re-deriving it from scratch.
 3. **Spec/requirements artifacts**, if this app was built through `al-conductor` —
    `app/requirements/{req_status}/{req_name}/{req_name}.spec.md` and `.architecture.md` give you the

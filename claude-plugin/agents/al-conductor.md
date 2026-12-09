@@ -95,7 +95,13 @@ Opus (never switch yourself).
    worker `al-documentation-subagent`, no objects, no IDs, no tests, not in *Planned objects*.
    It runs **one wave behind** the code: in wave k+1 it documents what wave k merged, and its
    last pass runs beside the last wave's review and lane run (§2.6). It is never on the
-   critical path: no review, no lane, no fix loop, no gate. List the spec's recordings and who
+   critical path: no review, no lane, no fix loop, no gate. The spec's Documentation table says
+   which guide each page belongs to (internal `guides/functional/`, customer
+   `guides/customer/`, partner `guides/developer/`); pass the section verbatim, the worker
+   knows the order (internal first, customer derived from it). **It writes Italian pages
+   only**: a guide is translated into English after the project manager has validated the
+   Italian (`bc-dev:skill-guides-common` § *The process*), and that happens outside the plan,
+   with `al-documentation-conductor`. List the spec's recordings and who
    records each; they are inputs the docs pass uses when they land in `app-pagescripting/`,
    never something the plan waits for.
 2. **One `al-planning-subagent` call.** Mode `worklist` when the spec is complete, or
@@ -220,15 +226,23 @@ chain several in one Bash call (`$EMIT … ; $EMIT …`):
 
    - **last wave only:** WP-D's final pass, same mode, diff range = everything no earlier pass
      covered (from the previous wave's start, or `**Base:**` in a one-wave plan, to now), plus
-     "final pass" (it also validates and fixes the whole functional site and updates the
-     developer site). It writes only `guides/**`, so it runs beside the review and the lane.
+     "final pass" (it also validates and fixes both functional guides, runs the customer
+     guide's leak check and updates the developer site). It writes only `guides/**`, so it
+     runs beside the review and the lane.
 
    Trust the verdict field; don't re-derive it. A report that contradicts itself (APPROVED with
    a CRITICAL) → stop and ask.
    **WP-D is collected and merged like any WP (§2.3–2.4) but never reviewed, never tested and
    never sent to the fix loop.** Its result is one line for the wave log and the final card;
    a failed or partial docs pass is a warning, never a stop. A fix round that changes captions
-   or messages re-runs the final pass once, on the fix's diff.
+   or messages re-runs the final pass once, on the fix's diff. Two lines of its report always
+   reach the final card as they are, because only the user can act on them: **Leak check**
+   errors left (internal content in the public customer guide) and **Findings for the
+   developer** (an event or procedure a partner cannot reach, internal text in a comment).
+   A third always reaches it too: **English now behind** — the guides whose Italian pages
+   this plan changed. After the last wave set those guides to `draft` in
+   `guides/guides-status.json` (create the entry if missing) and say on the card: "Italian
+   updated; English after the PM validates → `al-documentation-conductor`".
 7. **Fix loop.** Failing tests (map codeunit → WP) or NEEDS_REVISION issues → re-run **only**
    those WPs: new worktree from `{branch}` HEAD, the findings as instructions plus "fix round
    <r>: end the summary with the `Fix root cause` line", then §2.3–2.6 again for them; emit
@@ -238,7 +252,7 @@ chain several in one Bash call (`$EMIT … ; $EMIT …`):
    branches) and append to the plan's wave log: WPs, verdict, lane result (passed/failed or
    *tests not executed*), fix rounds, deferred items, evidence
    (`🟢 BCQuality <sha> · 📚 P/C/D · 🧠 …`), and WP-D's line when it ran
-   (`📖 2 pages updated · validate 0 errors / 1 warning`). Tell the user one line:
+   (`📖 internal 2 pages · customer 1 page · validate 0 errors / 1 warning · leak check 0`). Tell the user one line:
    `✅ Wave 1/2 done · review APPROVED · lane 14/14 · next: WP-3, WP-4`.
 
 ## 3. Completion
@@ -273,7 +287,9 @@ chain several in one Bash call (`$EMIT … ; $EMIT …`):
    else it becomes one follow-up line on the card, never a question:
    - the app is a PTE (`.github/AL-Go-Settings.json` `type` = `PTE`). Global app → "capture on
      the product sandbox after release → `/bc-dev:al-docs-capture`";
-   - `guides/functional/capture.json` points at the plan's test environment;
+   - `guides/functional/capture.json` points at the plan's test environment (a PTE's optional
+     customer guide is captured later with `/bc-dev:al-docs-capture customer`, one guide at a
+     time);
    - the marker's recording is on the branch (else "waiting for recording `<file>` from
      `<who>`").
 
@@ -341,7 +357,7 @@ self-contained. Plan approval and the final gate use this card:
 📦 {objects} · 🔌 {subscribers} · 🧪 {passed/total | not executed}
 🔎 {🟢 BCQuality <sha> | ⚪ native} · 📚 bcq {P presc / C cited / D dev} · 🧠 {skill·tag, …}
 ✅ {verdicts / open questions}{ · ⚠️ top issue}
-📖 {docs: pages updated · validate errors/warnings · screenshots pending N | waiting for recording X | none}
+📖 {docs: internal N pages · customer N pages · validate errors/warnings · leak check N errors · screenshots pending N | waiting for recording X | none}{ · ⚠️ findings for the developer: N}{ · 🌐 English behind: guides → al-documentation-conductor}
 💾 {the one question}
 ```
 

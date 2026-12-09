@@ -72,6 +72,10 @@ Valgono in aggiunta alle regole di scrittura della skill dsc-docs del tipo:
   variabili, eventi, permission set tecniche. Le autorizzazioni si descrivono come ruoli.
 - Funzionalità standard BC non modificate: solo quando servono a dare contesto al workflow
   personalizzato.
+- Fonte per un **manuale (MAN)**: se nel repo esiste la guida clienti (`guides/customer/it-IT/`),
+  parti da quella. Dalla guida interna (`guides/functional/`) non copiare mai nel documento
+  per il cliente le sezioni *Limiti di questa versione* e *Diagnostica* né i riquadri
+  *Riferimenti tecnici*: sono scritti per i consulenti DSC.
 - Personalizzazione vs standard: dillo chiaramente quando un comportamento è una personalizzazione
   DSC per quel cliente.
 - **Stime nel DAF**: capitolo *Stima e modalità di consuntivazione* di
@@ -88,32 +92,42 @@ segui la verifica di `skill-brand-dsc` (PDF e lettura delle pagine quando c'è O
 
 ### Dove salvare il file (repository)
 
-Mai una cartella inventata sul momento. Il percorso canonico, relativo alla radice del repo, è:
+Mai una cartella inventata sul momento. `guides/word/` contiene **solo** i documenti che
+descrivono l'app per chi la usa: manuali, tutorial e note di rilascio. Tutto quello che riguarda un progetto o un
+cliente (analisi, stime, verbali e documenti di riunione con il cliente) non va mai sotto
+`guides/`.
 
 | Tipo documento | Cartella |
 |---|---|
-| DAF — Analisi funzionale | `guides/word/DAF/` |
-| MAN — Manuale utente / guida operativa | `guides/word/Manuals/` |
-| Note di rilascio | `guides/word/Release Notes/` |
+| MAN — Manuale utente / guida operativa dell'app | `guides/word/Manuals/` |
+| Tutorial dell'app in Word | `guides/word/Tutorials/` |
+| Note di rilascio dell'app | `guides/word/Release Notes/` |
+| DAF — Analisi funzionale | `app/requirements/in-progress/<requisito>/` |
+| Stima, offerta, verbale o documento di riunione con il cliente | `app/requirements/in-progress/<requisito>/` |
+
+`<requisito>` è la cartella del requisito del branch corrente; il documento passa in
+`archived/` insieme al requisito. Se il requisito non si individua, chiedi all'utente dove
+salvare invece di scegliere tu.
 
 Nome del file: la convenzione di `dsc-docs:skill-brand-dsc` (`DAF_<Cliente>_<Argomento>_v<versione>.docx`).
 Il Markdown sorgente resta accanto al .docx con lo stesso nome (`.md`): è da lì che si rigenera
 la versione successiva.
 
-Crea la cartella se non esiste. I `.docx` sotto `guides/word/` **sono versionati**: lo standard
-di repository DSC ha `*.docx` nel `.gitignore`, quindi se il `.gitignore` del repo ignora i
-`.docx` aggiungi in coda, una volta sola:
+Crea la cartella se non esiste. Questi `.docx` **sono versionati**: lo standard di repository
+DSC ha `*.docx` nel `.gitignore`, quindi se il `.gitignore` del repo ignora i `.docx` aggiungi in
+coda, una volta sola, le righe che servono:
 
 ```gitignore
-# Word deliverables for the customer (skill-functional-docx)
+# Word documents (skill-functional-docx)
 !guides/word/
 !guides/word/**
 !guides/word/**/*.docx
+!app/requirements/**/*.docx
 ```
 
-Poi verifica con `git check-ignore -v "guides/word/<cartella>/<file>.docx"`: nessun output =
-il file è tracciabile. Se il repo non ha `guides/` (fuori standard), chiedi all'utente dove
-salvare invece di scegliere tu.
+Poi verifica con `git check-ignore -v "<percorso>/<file>.docx"`: nessun output = il file è
+tracciabile. Se il repo non ha `guides/` (fuori standard), chiedi all'utente dove salvare un
+manuale invece di scegliere tu.
 
 ## Fase 4 — Checklist pre-consegna
 
@@ -121,7 +135,8 @@ salvare invece di scegliere tu.
       (`dscdoc.py` non segnala problemi, PDF guardato)
 - [ ] Nessun termine tecnico BC esposto al cliente (object ID, nomi AL, codeunit)
 - [ ] Campi e azioni BC in **grassetto** con la caption it-IT esatta
-- [ ] File in `guides/word/{DAF,Manuals,Release Notes}/`, non ignorato da git, con il `.md` accanto
+- [ ] Manuale, tutorial o note di rilascio in `guides/word/{Manuals,Tutorials,Release Notes}/`; DAF, stima o verbale nella cartella
+      del requisito, mai sotto `guides/`; non ignorato da git, con il `.md` accanto
 
 ## Note operative
 

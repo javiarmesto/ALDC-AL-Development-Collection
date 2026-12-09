@@ -1,0 +1,40 @@
+{
+    "build": {
+        "content": [
+            {
+                "files": [
+                    "**/*.md",
+                    "**/toc.yml"
+                ],
+                "exclude": [
+                    "_site/**"
+                ]
+            }
+        ],
+        "resource": [
+            {
+                "files": [
+                    "images/**",
+                    "public/**"
+                ]
+            }
+        ],
+        "dest": "_site",
+        "globalMetadata": {
+            "_lang": "[it | en]",
+            "_appName": "[App Name]",
+            "_appTitle": "[App Name] — [Guide title, see skill-guides-common]",
+            "_appFooter": "&copy; DSC Group Srl",
+            "_appLogoPath": "public/[app-icon].png",
+            "_appFavIconPath": "public/[app-icon].png",
+            "_enableSearch": true,
+            "_disableNextArticle": true
+        },
+        "template": [
+            "default",
+            "modern"
+        ],
+        "markdownEngineName": "markdig",
+        "disableGitFeatures": true
+    }
+}

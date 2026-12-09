@@ -25,8 +25,12 @@ holds the per-wave detail — reference it, don't copy it.
 - {… | none}
 
 ## Documentation
-- Pages: {added/changed in guides/functional | none}
-- Validate: {0 errors · N warnings}
+- Internal guide: {pages added/changed in guides/functional | none}
+- Customer guide: {pages added/changed in guides/customer | none | no customer guide}
+- Developer site: {articles added/changed in guides/developer | none}
+- Validate: {0 errors · N warnings} · Leak check: {0 errors | N errors left | not run}
+- Findings for the developer: {none | list}
+- Languages: Italian updated · English behind for {guides | none} → PM validation, then `al-documentation-conductor`
 - Screenshots: {N approved · N rejected | waiting for recording `<file>` from <who> | capture after release on the product sandbox | sign-in needed} {→ /bc-dev:al-docs-capture when something is left}
 
 ## Skills & knowledge

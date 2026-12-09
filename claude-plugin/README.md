@@ -53,7 +53,7 @@ This will:
 | AL Conductor | `agent "aldc:al-conductor"` | TDD orchestration: plan, implement, review, commit |
 | AL Developer | `agent "aldc:al-developer"` | Tactical implementation, debugging, code generation |
 | Agent Builder | `agent "aldc:al-agent-builder"` | Create custom agents for BC AI Development Toolkit |
-| AL Documentation Conductor | `agent "aldc:al-documentation-conductor"` | Full app documentation on demand: functional + developer sites, optional client DAF/MAN docx (needs the `dsc-docs` plugin for the DSC template) |
+| AL Documentation Conductor | `agent "aldc:al-documentation-conductor"` | Full app documentation on demand, one guide per reader: internal guide for DSC consultants, customer guide for customers and AppSource, partner guide (or PTE internals), optional client DAF/MAN docx. Four steps with two PM gates: pre-analysis, content proposal, Italian drafts, then Italian + English (needs the `dsc-docs` plugin for the DSC template) |
 
 ### Agent Routing
 
