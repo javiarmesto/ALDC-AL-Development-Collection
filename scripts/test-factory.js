@@ -621,6 +621,17 @@ const COPILOT_OK = (text, session = 's-1') => jsonl(
   { type: 'assistant.message', data: { content: text, toolRequests: [] } },
   { type: 'result', sessionId: session, exitCode: 0, usage: { premiumRequests: 0 } });
 
+/** A delegating session: the agent's records carry its agentId, the session's own do not. */
+const COPILOT_DELEGATED = (text, agent, session = 's-1') => jsonl(
+  { type: 'session.start', data: { sessionId: session, copilotVersion: '1.0.124' } },
+  { type: 'subagent.started', agentId: 'a-1', data: { agentName: agent } },
+  { type: 'assistant.message', agentId: 'a-1', data: { content: '', toolRequests: [{ name: 'create' }] } },
+  { type: 'assistant.message', agentId: 'a-1', data: { content: text, toolRequests: [] } },
+  { type: 'subagent.completed', agentId: 'a-1', data: { agentName: agent } },
+  { type: 'assistant.message', data: { content: 'delegated', toolRequests: [] } },
+  { type: 'result', sessionId: session, exitCode: 0, usage: { premiumRequests: 0 } });
+const BRIEF = /--- brief ---\n([\s\S]*)\n--- end of brief ---/;
+
 /** A fake `copilot`: records the call, writes the usage file it was asked for, prints `stdout`. */
 function fakeCopilot(seen, { stdout = '', stderr = '', code = 0, usage = null, hang = false } = {}) {
   const { EventEmitter } = require('node:events');
@@ -639,10 +650,36 @@ function fakeCopilot(seen, { stdout = '', stderr = '', code = 0, usage = null, h
   };
 }
 
-test('copilot host: one copilot -p per role with the agent, the credit cap, the plugin, the deny rules and the plan folder', async () => {
+test('copilot host: a role with an agent is delegated to it, and the answer is the agent\'s own', async () => {
   const seen = [];
   const H = require('../tools/factory/hosts/copilot');
-  const host = H.create({ spawn: fakeCopilot(seen, { stdout: 'a banner line\n' + COPILOT_OK('## T-01 Implementation Summary\n\n### Shared File Entries\n- none\n'), usage: { totalNanoAiu: 87_500_000_000, aiCreditsStatus: 'available' } }), pluginDirs: ['/p/aldc'], bin: 'copilot-x' });
+  const call = { role: 'implementer', agent: 'aldc:al-implementer', prompt: 'build T-01\nwith care', cwd: os.tmpdir(), project: os.tmpdir() };
+  const host = H.create({ spawn: fakeCopilot(seen, { stdout: COPILOT_DELEGATED('## T-01 Implementation Summary', 'aldc:al-implementer') }) });
+  assert.strictEqual(host.describe().mode, 'delegate');
+  const res = await host.run(call);
+  assert.ok(!seen[0].args.includes('--agent'), 'the agent is not the session');
+  assert.match(seen[0].args[1], /^Use the task tool once: start the agent `aldc:al-implementer` \(agent_type\) in sync mode,/);
+  assert.strictEqual(seen[0].args[1].match(BRIEF)[1], call.prompt, 'the brief is the role prompt, verbatim');
+  assert.deepStrictEqual({ ok: res.ok, text: res.text, error: res.error }, { ok: true, text: '## T-01 Implementation Summary', error: undefined });
+  // A configured model is named for the agent too: --model alone reaches only the delegating session.
+  await H.create({ spawn: fakeCopilot(seen, { stdout: COPILOT_DELEGATED('x', 'aldc:al-implementer') }), model: 'some-model' }).run(call);
+  assert.match(seen[1].args[1], /in sync mode with model `some-model`,/);
+  // A session that answers without delegating has not run the role, whatever it says.
+  const lazy = await H.create({ spawn: fakeCopilot(seen, { stdout: COPILOT_OK('I did it myself') }) }).run(call);
+  assert.deepStrictEqual({ ok: lazy.ok, exit: lazy.exit, text: lazy.text }, { ok: false, exit: 0, text: '' });
+  assert.match(lazy.error, /ended without delegating to aldc:al-implementer/);
+  // Another agent's answer is not this role's.
+  const other = await H.create({ spawn: fakeCopilot(seen, { stdout: COPILOT_DELEGATED('explored', 'explore') }) }).run(call);
+  assert.strictEqual(other.ok, false);
+  // A role with no agent is a plain prompt in either mode.
+  const plain = await H.create({ spawn: fakeCopilot(seen, { stdout: COPILOT_OK('Report written.') }) }).run({ ...call, agent: null });
+  assert.deepStrictEqual({ prompt: seen.at(-1).args[1], ok: plain.ok, text: plain.text }, { prompt: call.prompt, ok: true, text: 'Report written.' });
+});
+
+test('copilot host, mode agent: one copilot -p per role with the agent, the credit cap, the plugin, the deny rules and the plan folder', async () => {
+  const seen = [];
+  const H = require('../tools/factory/hosts/copilot');
+  const host = H.create({ spawn: fakeCopilot(seen, { stdout: 'a banner line\n' + COPILOT_OK('## T-01 Implementation Summary\n\n### Shared File Entries\n- none\n'), usage: { totalNanoAiu: 87_500_000_000, aiCreditsStatus: 'available' } }), pluginDirs: ['/p/aldc'], bin: 'copilot-x', mode: 'agent' });
   assert.strictEqual(host.name, 'copilot');
   const wt = path.join(os.tmpdir(), 'repo', '.aldc', 'worktrees', 'x'), repo = path.join(os.tmpdir(), 'repo');
   const res = await host.run({ role: 'implementer', agent: 'aldc:al-implementer', prompt: 'build T-01', cwd: wt, project: repo, budget: 3, timeoutMs: 5000 });
@@ -705,12 +742,13 @@ test('copilot host: the factory runs end to end through it', async () => {
   const { EventEmitter } = require('node:events');
   const spawn = (bin, args, opts) => {
     const child = new EventEmitter(); child.stdout = new EventEmitter(); child.stderr = new EventEmitter(); child.kill = () => {};
-    const prompt = args[1], role = roleOf(prompt), ticket = (prompt.match(/^id: (T-\d+)/m) || [])[1];
-    seen.push({ role, agent: args.includes('--agent') ? args[args.indexOf('--agent') + 1] : null, cwd: opts.cwd });
+    const agent = (args[1].match(/^Use the task tool once: start the agent `([^`]+)`/) || [])[1] || null;
+    const prompt = agent ? args[1].match(BRIEF)[1] : args[1], role = roleOf(prompt), ticket = (prompt.match(/^id: (T-\d+)/m) || [])[1];
+    seen.push({ role, agent, cwd: opts.cwd });
     Promise.resolve(play({ role, prompt, cwd: opts.cwd, ticket })).then((out) => {
       for (const [rel, text] of Object.entries(out.files || {})) { const f = path.resolve(opts.cwd, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); }
       fs.writeFileSync(args[args.indexOf('--usage-output-file') + 1], JSON.stringify({ totalNanoAiu: (out.cost || 0) * 100 * 1e9 }));
-      child.stdout.emit('data', COPILOT_OK(out.text || 'done')); child.emit('close', 0);
+      child.stdout.emit('data', agent ? COPILOT_DELEGATED(out.text || 'done', agent) : COPILOT_OK(out.text || 'done')); child.emit('close', 0);
     });
     return child;
   };

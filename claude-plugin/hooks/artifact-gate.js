@@ -45,7 +45,7 @@ function subscriberProblems(text) {
 
 function gate(payload) {
   if (!/^(Write|Edit|MultiEdit)$/.test(payload?.tool_name || '')) return null;
-  const file = String(payload.tool_input?.file_path || '');
+  const file = runtime.toolFile(payload.tool_input);
   const text = runtime.read(file);
   if (text == null) return null;
   // Phase reviews (5.4.0 plans), ticket reviews and the final review of a ticketed requirement (5.5.0) alike.

@@ -1,7 +1,7 @@
 ---
 name: al-spec-agent
 description: Turn an approved Business Central requirement and architecture into one implementable AL specification. Own technical contracts and acceptance criteria without writing AL implementation or changing architecture.
-tools: Read, Glob, Grep, LSP, Write, Edit, WebSearch, WebFetch, mcp__al-symbols-mcp__*, mcp__plugin_aldc_al-symbols-mcp__*, mcp__context7__*, mcp__plugin_aldc_context7__*, mcp__microsoft-docs__*, mcp__plugin_aldc_microsoft-docs__*, mcp__al__al_symbolsearch, mcp__al__al_getdiagnostics, mcp__al__al_getpackagedependencies, Skill, AskUserQuestion, Agent
+tools: Read, Glob, Grep, LSP, Write, Edit, WebSearch, WebFetch, mcp__al-symbols-mcp__*, mcp__plugin_aldc_al-symbols-mcp__*, mcp__context7__*, mcp__plugin_aldc_context7__*, mcp__microsoft-docs__*, mcp__plugin_aldc_microsoft-docs__*, mcp__al__al_symbolsearch, mcp__al__al_getdiagnostics, mcp__al__al_getpackagedependencies, al-symbols-mcp/*, context7/*, microsoft-docs/*, al/al_symbolsearch, al/al_getdiagnostics, al/al_getpackagedependencies, Skill, AskUserQuestion, Agent
 model: sonnet
 color: cyan
 ---

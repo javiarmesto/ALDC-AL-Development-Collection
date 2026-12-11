@@ -8,7 +8,8 @@
 const runtime = require('./aldc-runtime');
 
 const SUBSCRIBER = /EventSubscriber\s*\(\s*ObjectType::(Codeunit|Table|Page|Report)\s*,\s*(?:Codeunit|Database|Page|Report)::"?([^",)]+?)"?\s*,\s*'?"?([A-Za-z0-9_]+)/g;
-const INVESTIGATION = /^(Read|Grep|Glob|Agent|Task|mcp__.*(al-symbols|microsoft-docs|al__).*)$/;
+// The last alternative is how Copilot CLI names the same MCP tools: <server>-<tool>.
+const INVESTIGATION = /^(Read|Grep|Glob|Agent|Task|mcp__.*(al-symbols|microsoft-docs|al__).*|(al-symbols-mcp|microsoft-docs|al)-.+)$/;
 const LIMIT = 400000;
 
 
@@ -23,8 +24,8 @@ function scout(payload) {
     return null;
   }
   if (!/^(Write|Edit|MultiEdit)$/.test(payload.tool_name)) return null;
-  if (!/\.al$/i.test(String(input.file_path || ''))) return null;
-  const text = String(input.content ?? input.new_string ?? (input.edits || []).map((e) => e.new_string).join('\n'));
+  if (!/\.al$/i.test(runtime.toolFile(input))) return null;
+  const text = runtime.toolText(input);
   const denied = new Set(state.flowDenied || []);
   for (const m of text.matchAll(SUBSCRIBER)) {
     const publisher = m[2].trim();

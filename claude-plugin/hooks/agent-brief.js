@@ -77,17 +77,19 @@ function sections(subagentType, cwd, prompt) {
 /** PreToolUse on Agent/Task: forces the foreground and appends the context to the prompt (keyword selection sees it). */
 function brief(payload) {
   const input = payload?.tool_input;
-  if (!input || typeof input.subagent_type !== 'string' || !/^aldc(-extras)?:/.test(input.subagent_type)) return null;
+  const type = runtime.agentType(input);
+  if (!input || typeof type !== 'string' || !/^aldc(-extras)?:/.test(type)) return null;
   const prompt = String(input.prompt || '');
-  const extra = sections(input.subagent_type, payload.cwd, prompt);
-  const updated = { ...input, run_in_background: false };
+  const extra = sections(type, payload.cwd, prompt);
+  // run_in_background is Claude Code's argument; Copilot CLI's delegation has no such key and is left as the model sent it.
+  const updated = 'subagent_type' in input ? { ...input, run_in_background: false } : { ...input };
   if (extra.length) updated.prompt = `${prompt}\n\n${extra.join('\n\n')}`;
   // Leave a claim for the SubagentStart this launch will fire, so the context is not given twice.
   if (payload.session_id) {
     const file = pendingFile(payload.session_id);
     const now = Date.now();
     const pending = (runtime.readState(file).pending || []).filter((p) => now - p.at < PENDING_TTL_MS);
-    pending.push({ type: input.subagent_type, at: now });
+    pending.push({ type, at: now });
     runtime.writeState(file, { pending });
   }
   return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', updatedInput: updated } };

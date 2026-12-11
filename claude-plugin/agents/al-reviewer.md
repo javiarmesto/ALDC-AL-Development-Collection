@@ -1,7 +1,7 @@
 ---
 name: al-reviewer
 description: AL Reviewer - Independent, read-only review of Business Central AL code against BCQuality and native checks. Scope phase (launched by al-conductor) returns the Review-Report JSON for one plan phase; scope increment (/aldc:review) reviews a direct implementation; scope audit (/aldc:audit) returns an advisory Audit-Report for the objects changed vs main or a requested scope; scope validate checks the delivered work against the original request and returns a Validation-Report. Never edits code, builds or writes files.
-tools: Read, Glob, Grep, LSP, mcp__al-symbols-mcp__*, mcp__plugin_aldc_al-symbols-mcp__*, mcp__context7__*, mcp__plugin_aldc_context7__*, mcp__microsoft-docs__*, mcp__plugin_aldc_microsoft-docs__*, mcp__al__al_symbolsearch, mcp__al__al_getdiagnostics, mcp__al__al_getpackagedependencies, Skill
+tools: Read, Glob, Grep, LSP, mcp__al-symbols-mcp__*, mcp__plugin_aldc_al-symbols-mcp__*, mcp__context7__*, mcp__plugin_aldc_context7__*, mcp__microsoft-docs__*, mcp__plugin_aldc_microsoft-docs__*, mcp__al__al_symbolsearch, mcp__al__al_getdiagnostics, mcp__al__al_getpackagedependencies, al-symbols-mcp/*, context7/*, microsoft-docs/*, al/al_symbolsearch, al/al_getdiagnostics, al/al_getpackagedependencies, Skill
 model: sonnet
 color: yellow
 ---

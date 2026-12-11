@@ -95,7 +95,7 @@ function context(payload, pluginRoot = path.resolve(__dirname, '..')) {
     ...(warn ? { systemMessage: warn.trim() } : {}) };
 }
 if (require.main === module) {
-  try { const result = context(runtime.readStdin()); if (result) console.log(JSON.stringify(result)); }
+  try { const result = context(runtime.readStdin()); if (result) console.log(JSON.stringify(runtime.forHost(result))); }
   catch { /* Malformed hook input is not an AL capability failure. */ }
 }
 module.exports = { context, hasApp, warnings, resumeText };

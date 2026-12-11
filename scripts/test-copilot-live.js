@@ -7,11 +7,12 @@
 // Opt-in, not part of npm test: it needs the CLI.
 //   npm i -g @github/copilot        (or anywhere; checked with 1.0.124)
 //   ALDC_COPILOT_BIN=$(command -v copilot) node --test scripts/test-copilot-live.js
+// The second test runs the plugin's own hooks on that CLI.
 // What it cannot show: AI credits (an offline run reports none) and --max-ai-credits at the cap.
 const test = require('node:test');
 const assert = require('node:assert');
 const http = require('http'), fs = require('fs'), os = require('os'), path = require('path');
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 
 const repo = path.join(__dirname, '..');
 const F = require('../tools/factory/factory'), H = require('../tools/factory/hosts/copilot'), T = require('../tools/tickets/tickets');
@@ -38,7 +39,7 @@ function play(role, prompt, root) {
 }
 
 
-test('the factory finishes through the real Copilot CLI with the ALDC plugin and its agents', { skip: BIN ? false : 'set ALDC_COPILOT_BIN to a copilot executable', timeout: 600e3 }, async () => {
+for (const mode of ['delegate', 'agent']) test(`the factory finishes through the real Copilot CLI with the ALDC plugin and its agents (mode ${mode})`, { skip: BIN ? false : 'set ALDC_COPILOT_BIN to a copilot executable', timeout: 600e3 }, async () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'live-')));
   git(root, 'init', '-q', '-b', 'main');
   fs.mkdirSync(path.join(root, 'App/src'), { recursive: true });
@@ -56,12 +57,16 @@ test('the factory finishes through the real Copilot CLI with the ALDC plugin and
       if (req.method !== 'POST') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{"object":"list","data":[]}'); }
       const json = JSON.parse(body);
       const users = json.messages.filter((m) => m.role === 'user').map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content)));
-      const prompt = users.at(-1) || '', role = roleOf(prompt), done = json.messages.some((m) => m.role === 'tool');
-      const out = play(role, prompt, root);
+      const prompt = users.at(-1) || '', done = json.messages.some((m) => m.role === 'tool');
+      // A delegating session (mode delegate) only hands the brief to the agent; the agent's own session plays the role.
+      const to = json.tools.some((x) => x.function.name === 'task') && (prompt.match(/Use the task tool once: start the agent `([^`]+)`/) || [])[1];
+      const role = to ? 'delegating' : roleOf(prompt);
+      const out = to ? { text: 'delegated' } : play(role, prompt, root);
       const files = Object.entries(out.files || {});
-      const call = !done && files.length ? [{ index: 0, id: `call_${seen.length}`, type: 'function', function: { name: 'bash', arguments: JSON.stringify({ description: 'write files',
+      const call = to && !done ? [{ index: 0, id: `call_${seen.length}`, type: 'function', function: { name: 'task', arguments: JSON.stringify({ agent_type: to, name: 'role', description: 'Run the role', mode: 'sync', prompt: prompt.match(/--- brief ---\n([\s\S]*)\n--- end of brief ---/)[1] }) } }]
+        : !done && files.length ? [{ index: 0, id: `call_${seen.length}`, type: 'function', function: { name: 'bash', arguments: JSON.stringify({ description: 'write files',
         command: files.map(([f, text]) => `mkdir -p "${path.dirname(f) || '.'}" && printf %s "${Buffer.from(text).toString('base64')}" | base64 -d > "${f}"`).join(' && ') }) } }] : [];
-      seen.push({ role, tools: json.tools.map((t) => t.function.name), system: json.messages[0].content.length, agentPrompt: /# AL (Implementer|Researcher|Reviewer)/.exec(JSON.stringify(json.messages[0].content))?.[1] || null, toolCall: !!call.length });
+      seen.push({ role, tools: json.tools.map((t) => t.function.name), system: json.messages[0].content.length, agentPrompt: /# AL (Implementer|Researcher|Reviewer)/.exec(JSON.stringify(json.messages[0].content))?.[1] || null, briefed: /ALDC autonomy: pre-approved\. Do not wait for approval/.test(prompt), toolCall: !!call.length });
       const id = `chatcmpl-${seen.length}`, created = Math.floor(Date.now() / 1000);
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       const send = (o) => res.write(`data: ${JSON.stringify(o)}\n\n`);
@@ -77,7 +82,7 @@ test('the factory finishes through the real Copilot CLI with the ALDC plugin and
 
   const saved = { ...process.env };
   let run;
-  try { run = await F.runFactory({ project: root, req: 'demo', host: H.create({ bin: BIN, model: 'stub-model', pluginDirs: [path.join(repo, 'claude-plugin')] }) }); }
+  try { run = await F.runFactory({ project: root, req: 'demo', host: H.create({ bin: BIN, mode, model: 'stub-model', pluginDirs: [path.join(repo, 'claude-plugin')] }) }); }
   finally { server.close(); for (const k of ['COPILOT_OFFLINE', 'COPILOT_PROVIDER_BASE_URL', 'COPILOT_HOME', 'COPILOT_AUTO_UPDATE']) { if (k in saved) process.env[k] = saved[k]; else delete process.env[k]; } }
   assert.strictEqual(run.outcome, 'finished', run.reason);
   const roles = run.steps.filter((s) => s.kind === 'role');
@@ -91,9 +96,77 @@ test('the factory finishes through the real Copilot CLI with the ALDC plugin and
   assert.strictEqual(git(root, 'branch', '--show-current'), 'aldc/demo');
   assert.deepStrictEqual(git(root, 'ls-files').split('\n'), ['App/app.json', 'App/src/.keep', PERMS, 'App/src/T-01.Codeunit.al', 'App/src/T-02.Codeunit.al']);
   assert.strictEqual(git(root, 'worktree', 'list').split('\n').length, 1);
-  // Known gap, recorded so that closing it is noticed: with an agent selected the CLI does not offer
-  // the plugin's AL symbol tools, because the agents list them under their Claude Code names.
-  const mcp = (role) => seen.find((s) => s.role === role).tools.filter((t) => /al-symbols/.test(t)).length;
-  assert.ok(mcp('cutter') > 0, 'a plain prompt gets the AL symbol tools');
-  assert.strictEqual(mcp('implementer'), 0, 'an ALDC agent now gets the AL symbol tools: update this test and the changelog');
+  // The agents get the plugin's AL symbol tools (listed under the names this CLI gives them), and the reviewer stays read-only.
+  const tools = (role) => seen.find((s) => s.role === role).tools;
+  for (const role of ['researcher', 'implementer', 'spec-reviewer']) assert.strictEqual(tools(role).filter((t) => /^al-symbols-mcp-/.test(t)).length, 6, role);
+  // Only a delegation is briefed by the plugin (AL rules, autonomy); the agent as the session is not.
+  assert.strictEqual(seen.find((s) => s.role === 'implementer').briefed, mode === 'delegate');
+  assert.strictEqual(seen.some((s) => s.role === 'delegating'), mode === 'delegate');
+  assert.deepStrictEqual(tools('spec-reviewer').filter((t) => /^(create|edit|bash|task)$/.test(t)), []);
+});
+
+/** One CLI run against a stub provider that answers from script(request). */
+async function cli(cwd, args, script) {
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      if (req.method !== 'POST') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{"object":"list","data":[]}'); }
+      const json = JSON.parse(body); requests.push(json);
+      const out = script(json), id = `chatcmpl-${requests.length}`, created = Math.floor(Date.now() / 1000);
+      const call = out.tool ? [{ index: 0, id: `call_${requests.length}`, type: 'function', function: { name: out.tool, arguments: JSON.stringify(out.args) } }] : [];
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      const send = (o) => res.write(`data: ${JSON.stringify(o)}\n\n`);
+      const chunk = (delta, fr = null) => ({ id, object: 'chat.completion.chunk', created, model: json.model, choices: [{ index: 0, delta, finish_reason: fr }] });
+      if (call.length) { send(chunk({ role: 'assistant', content: null, tool_calls: call })); send(chunk({}, 'tool_calls')); }
+      else { send(chunk({ role: 'assistant', content: out.text })); send(chunk({}, 'stop')); }
+      send({ id, object: 'chat.completion.chunk', created, model: json.model, choices: [], usage: { prompt_tokens: 1000, completion_tokens: 50, total_tokens: 1050 } });
+      res.write('data: [DONE]\n\n'); res.end();
+    });
+  });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  const env = { ...process.env, COPILOT_OFFLINE: 'true', COPILOT_PROVIDER_BASE_URL: `http://127.0.0.1:${server.address().port}/v1`, COPILOT_HOME: fs.mkdtempSync(path.join(os.tmpdir(), 'aldc-copilot-home-')), COPILOT_AUTO_UPDATE: 'false', NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost' };
+  const r = await new Promise((ok) => { const c = spawn(BIN, ['-p', 'Build it', '--model', 'stub-model', '--allow-all', '--no-ask-user', '--no-auto-update', '--plugin-dir', path.join(repo, 'claude-plugin'), ...args], { cwd, env, stdio: 'ignore' }); c.on('close', ok); });
+  server.close();
+  const said = (text) => requests.some((q) => JSON.stringify(q.messages).includes(text));
+  return { exit: r, requests, said };
+}
+
+test('the plugin hooks act on the real Copilot CLI: session context, Flow Scout, the subscriber gate and the brief', { skip: BIN ? false : 'set ALDC_COPILOT_BIN to a copilot executable', timeout: 300e3 }, async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'live-hooks-')));
+  git(root, 'init', '-q', '-b', 'main');
+  fs.mkdirSync(path.join(root, 'App/src'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'App/app.json'), '{"name":"Demo"}');
+  fs.writeFileSync(path.join(root, 'aldc.yaml'), 'autonomy:\n  gates: "pre-approved"\n');
+  const file = path.join(root, 'App/src/T1.Codeunit.al');
+  const al = (comment) => `codeunit 50100 "T1"\n{\n${comment}    [EventSubscriber(ObjectType::Codeunit, Codeunit::"Sales-Post", 'OnAfterPostSalesDoc', '', false, false)]\n    local procedure OnAfter()\n    begin\n    end;\n}\n`;
+  const steps = (list) => (json) => { const n = json.messages.filter((m) => m.role === 'tool').length; return n < list.length ? list[n] : { text: 'done' }; };
+
+  // An implementer subscribes to a publisher it never looked at, writes it again without a comment, then adds the comment.
+  const gates = await cli(root, ['--agent', 'aldc:al-implementer'], steps([
+    { tool: 'create', args: { path: file, file_text: al('') } },
+    { tool: 'create', args: { path: file, file_text: al('') } },
+    { tool: 'edit', args: { path: file, old_str: al(''), new_str: al('    // After posting: the amounts are final.\n') } }]));
+  assert.strictEqual(gates.exit, 0);
+  assert.ok(gates.said('Initialization is an explicit user action'), 'the session context reaches the model');
+  assert.ok(gates.said('Denied by preToolUse hook: ALDC BC Flow Scout'), 'Flow Scout denies the first write');
+  assert.ok(gates.said('has [EventSubscriber] without a one-line comment'), 'the subscriber gate blocks the uncommented write');
+  assert.match(fs.readFileSync(file, 'utf8'), /After posting/);
+
+  // Looking the publisher up through the symbols server counts: the write goes through.
+  fs.rmSync(file);
+  const looked = await cli(root, [], steps([
+    { tool: 'al-symbols-mcp-al_search_object_members', args: { objectName: 'Sales-Post', memberType: 'procedures', pattern: 'On*' } },
+    { tool: 'create', args: { path: file, file_text: al('    // After posting: the amounts are final.\n') } }]));
+  assert.ok(!looked.said('BC Flow Scout') && fs.existsSync(file), 'no denial after a symbols lookup');
+
+  // A plain session delegates: the subagent's prompt carries the brief and its tools the AL symbols.
+  const sub = (json) => !json.tools.some((x) => x.function.name === 'task');
+  const brief = await cli(root, [], (json) => (sub(json) ? { text: 'built' } : json.messages.some((m) => m.role === 'tool') ? { text: 'done' }
+    : { tool: 'task', args: { agent_type: 'aldc:al-implementer', description: 'Build T-01', prompt: 'Build T-01', name: 'impl', mode: 'sync' } }));
+  const child = brief.requests.find(sub);
+  assert.ok(child, 'the delegation ran');
+  assert.match(JSON.stringify(child.messages.filter((m) => m.role === 'user')), /ALDC autonomy: pre-approved/);
+  assert.strictEqual(child.tools.filter((t) => /^al-symbols-mcp-/.test(t.function.name)).length, 6);
 });
