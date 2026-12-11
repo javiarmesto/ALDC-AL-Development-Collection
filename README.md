@@ -31,7 +31,7 @@ delegation contracts, and configurable Conductor autonomy and test execution.
 The Marketplace badge reports the currently published extension version.
 See [what changed in 5.3.0](#what-changed-in-530), [in 5.2.1](#what-changed-in-521), [in 5.2.0](#what-changed-in-520) and the [changelog](CHANGELOG.md).
 
-**ALDC for Claude Code 6.0.4** is available from this repository's plugin marketplace. It
+**ALDC for Claude Code 6.0.5** is available from this repository's plugin marketplace. It
 adds tickets, parallel implementers in worktrees, a four-step final review and the
 unattended local factory (`factory.js`), with human approval of the spec and human review
 of the resulting branch. See [ALDC for Claude Code](#aldc-for-claude-code).
@@ -41,7 +41,7 @@ of the resulting branch. See [ALDC for Claude Code](#aldc-for-claude-code).
 | [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=javierarmestogonzalez.al-development-collection) | 5.3.0 (the badge reports the live version) | Copilot Chat extension and packaged toolkit; existing projects adopt new contracts through Update Toolkit. |
 | [Latest GitHub release](https://github.com/javiarmesto/ALDC-AL-Development-Collection/releases/tag/v5.3.0) | v5.3.0 | Tagged source, toolkit archive and VSIX file; a separate delivery from the Marketplace listing. |
 | Source at tag `v5.3.0` | Root package, Copilot catalogs and generated CLI/Codex distributions 5.3.0 | Used from a checkout by the terminal hosts. The npm registry package is not maintained: from a checkout or a local `.tgz`, run `npx --no aldc …`. |
-| [Claude Code edition](claude-plugin/) | 6.0.4 (tag `v6.0.4`, plugin marketplace `aldc-marketplace`) | Maintained independently, with its own agents, hooks, contracts, local factory and release evolution. |
+| [Claude Code edition](claude-plugin/) | 6.0.5 (tag `v6.0.5`, plugin marketplace `aldc-marketplace`) | Maintained independently, with its own agents, hooks, contracts, local factory and release evolution. |
 
 Claude Code remains part of ALDC, with a shared engineering foundation and its own
 maintained agents, hooks, contracts and release evolution. Its surface changes are
@@ -129,7 +129,7 @@ its configured path. Existing workspace files remain owned by the project.
 
 Both Chat profiles retain 5.0.4's dependency guidance: resolve only libraries used
 by the planned tests from approved dependencies, declared versions and symbols.
-At 5.2.0, Claude Code stayed on its independently maintained 5.1.1 edition; it is 6.0.4 today.
+At 5.2.0, Claude Code stayed on its independently maintained 5.1.1 edition; it is 6.0.5 today.
 
 ### Use Project Manager in VS Code
 
@@ -271,7 +271,7 @@ before testing. The directory is generated with `npm run sync:copilot-cli`.
 
 ### Claude Code (Plugin)
 
-<img src="docs/assets/images/claude-code-install-en.svg" alt="Install ALDC for Claude Code 6.0.4 in four steps" width="760">
+<img src="docs/assets/images/claude-code-install-en.svg" alt="Install ALDC for Claude Code 6.0.5 in four steps" width="760">
 
 ([en castellano](docs/assets/images/claude-code-install-es.svg))
 
@@ -517,7 +517,7 @@ The architect analyzes requirements, designs the solution, and recommends the ap
 
 ## ALDC for Claude Code
 
-The Claude Code edition (`claude-plugin/`, version **6.0.4**) is installed from the
+The Claude Code edition (`claude-plugin/`, version **6.0.5**) is installed from the
 `aldc-marketplace` plugin marketplace and namespaced as `aldc:*`. It brings
 **aldc-verify** (compile and analyzer brakes) and **bcquality** (Microsoft BCQuality) as
 dependencies. The full guide is [`claude-plugin/README.md`](claude-plugin/README.md).
