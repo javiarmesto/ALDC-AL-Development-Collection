@@ -21,7 +21,7 @@ hide:
   <a class="md-button" href="#novedades">Explora las novedades</a>
   <a class="md-button" href="https://github.com/javiarmesto/ALDC-AL-Development-Collection">GitHub</a>
 </div>
-<p class="hero-subnote">ALDC 5.3.0 es la versión actual en VS Code Marketplace y en GitHub. Claude Code tiene su propia edición, ahora la 6.0.6, que se instala desde el marketplace de plugins y ejecuta la fábrica local desatendida. Cada canal se entrega por separado; consulta las <a href="https://github.com/javiarmesto/ALDC-AL-Development-Collection#readme">versiones por canal</a>.</p>
+<p class="hero-subnote">ALDC 5.3.0 es la versión actual en VS Code Marketplace y en GitHub. Claude Code tiene su propia edición, ahora la 6.0.7, que se instala desde el marketplace de plugins y ejecuta la fábrica local desatendida. Cada canal se entrega por separado; consulta las <a href="https://github.com/javiarmesto/ALDC-AL-Development-Collection#readme">versiones por canal</a>.</p>
 <div class="hero-pills">
   <span class="pill">Architect → Spec → Conductor</span>
   <span class="pill pill--accent">Copilot Chat · CLI · Claude Code · Codex</span>
@@ -88,7 +88,7 @@ BCQuality es opcional y se instala por separado. Elige modo plugin o workspace e
 <div class="aldc-install-grid">
 <a class="aldc-install-card" href="../start-es/?surface=vscode"><span class="resource-kicker">Extensión publicada</span><h3>GitHub Copilot</h3><p>VS Code</p><span class="resource-arrow">→</span></a>
 <a class="aldc-install-card" href="../start-es/?surface=copilot-cli"><span class="resource-kicker">Desde código</span><h3>GitHub Copilot</h3><p>CLI</p><span class="resource-arrow">→</span></a>
-<a class="aldc-install-card" href="../start-es/?surface=claude"><span class="resource-kicker">Marketplace · 6.0.6</span><h3>Claude Code</h3><p>Plugin</p><span class="resource-arrow">→</span></a>
+<a class="aldc-install-card" href="../start-es/?surface=claude"><span class="resource-kicker">Marketplace · 6.0.7</span><h3>Claude Code</h3><p>Plugin</p><span class="resource-arrow">→</span></a>
 <a class="aldc-install-card" href="../start-es/?surface=codex"><span class="resource-kicker">Desde código</span><h3>Codex</h3><p>Proyecto local</p><span class="resource-arrow">→</span></a>
 </div>
 <p class="hero-subnote">El VSIX actualiza la extensión de VS Code. El toolkit de cada proyecto y cada plugin de terminal tienen su propio paso de actualización.</p>

@@ -89,9 +89,24 @@ function load(project, req) {
     points: requirementPoints(read(path.join(dir, `${req}.spec.md`))),
     criteria: criteria(read(path.join(dir, 'tickets', 'criteria.md'))),
     tickets: T.loadTickets(project, req) || [],
-    review: (() => { try { const r = JSON.parse(read(path.join(dir, `${req}-review-final.json`))); return (r.review || r['Review-Report']?.review || {}).criteria || null; } catch { return null; } })(),
+    review: (() => { try { const r = JSON.parse(read(path.join(dir, `${req}-review-final.json`))); return reviewCriteria((r.review || r['Review-Report']?.review || {}).criteria); } catch { return null; } })(),
     run: (() => { try { return JSON.parse(read(path.join(dir, 'factory-run.json'))).runs.at(-1); } catch { return null; } })(),
   };
+}
+
+/** The final review's verdict per criterion as { met: [ids], unmet: [ids] }; null when there is none.
+ * The object form ({ met, unmet }, entries as ids or as { id | path }) and, since 6.0.7, the list form a
+ * reviewer on Copilot CLI returned ([{ id, status }]) both count: read as an object, that list gave
+ * "not evaluated" for criteria the review had judged (cronus-042). */
+function reviewCriteria(c) {
+  if (!c || typeof c !== 'object') return null;
+  const id = (x) => String(typeof x === 'string' ? x : x?.id || x?.criterion || x?.path || '').trim().toUpperCase();
+  const list = (l) => (Array.isArray(l) ? l.map(id).filter(Boolean) : []);
+  if (Array.isArray(c)) {
+    const by = (re) => list(c.filter((x) => re.test(String(x?.status || '').trim())));
+    return { met: by(/^met$/i), unmet: by(/^(unmet|not[- ]met|failed)$/i) };
+  }
+  return { met: list(c.met), unmet: list(c.unmet) };
 }
 
 /** REQ -> AC map: the spec table plus any REQ named on a criteria.md line. */
@@ -144,7 +159,7 @@ function matrix(project, req, { write = true } = {}) {
   if (!c.traceable) return { traceable: false, note: c.note, rows: [] };
   const map = links(s);
   const exec = execution(s);
-  const status = (a) => !s.review ? 'pending' : (s.review.unmet || []).includes(a) ? 'unmet' : (s.review.met || []).includes(a) ? 'met' : 'not evaluated';
+  const status = (a) => !s.review ? 'pending' : s.review.unmet.includes(a) ? 'unmet' : s.review.met.includes(a) ? 'met' : 'not evaluated';
   const rows = [...map].map(([r, acs]) => {
     const p = s.points.find((x) => x.id === r) || { asked: '', source: '' };
     const list = [...acs];
@@ -211,4 +226,4 @@ function main(argv) {
 }
 
 if (require.main === module) process.exitCode = main(process.argv);
-module.exports = { requirementPoints, decisions, gate, criteria, check, matrix, main };
+module.exports = { requirementPoints, decisions, gate, criteria, reviewCriteria, check, matrix, main };
