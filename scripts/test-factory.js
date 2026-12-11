@@ -735,6 +735,40 @@ test('copilot host: a failed, empty, killed or missing run is not ok, says why, 
   assert.strictEqual(H.cost(null, 0.01), 0);
 });
 
+test('copilot host: a launcher script runs with Node, and on Windows the npm shim is resolved to the package launcher', async () => {
+  const H = require('../tools/factory/hosts/copilot');
+  const node = process.execPath;
+  // Anywhere: a script is run with this Node; a name or a binary is started as it is.
+  assert.deepStrictEqual(H.launcher('/opt/copilot/npm-loader.js'), { command: node, prefix: ['/opt/copilot/npm-loader.js'] });
+  assert.deepStrictEqual(H.launcher('copilot', { platform: 'linux' }), { command: 'copilot', prefix: [] });
+  // Windows, as npm -g leaves it: <prefix>/copilot.cmd and <prefix>/node_modules/@github/copilot with its bin.
+  const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'aldc-launcher-'));
+  const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
+  const npm = tmp(), native = tmp(), other = tmp();
+  const pkg = path.join(npm, 'node_modules', '@github', 'copilot');
+  write(path.join(npm, 'copilot.cmd'), '@ECHO off\r\n');
+  write(path.join(pkg, 'package.json'), JSON.stringify({ name: '@github/copilot', bin: { copilot: 'npm-loader.js' } }));
+  write(path.join(pkg, 'npm-loader.js'), '// launcher\n');
+  const win = (...dirs) => ({ platform: 'win32', env: { PATH: dirs.join(';') }, node });
+  assert.deepStrictEqual(H.launcher('copilot', win(other, npm)), { command: node, prefix: [path.join(pkg, 'npm-loader.js')] });
+  assert.deepStrictEqual(H.launcher(path.join(npm, 'copilot.cmd'), win()), { command: node, prefix: [path.join(pkg, 'npm-loader.js')] }, 'a path to the shim');
+  // An .exe on the PATH (winget, or the standalone install) is what a spawn finds by itself.
+  write(path.join(native, 'copilot.exe'), '');
+  assert.deepStrictEqual(H.launcher('copilot', win(npm, native)), { command: 'copilot', prefix: [] });
+  assert.deepStrictEqual(H.launcher(path.join(native, 'copilot.exe'), win(npm)), { command: path.join(native, 'copilot.exe'), prefix: [] });
+  // A .cmd that is not the CLI's npm shim, or nothing at all: left as it is, and the spawn error says what to set.
+  write(path.join(other, 'copilot.cmd'), '@ECHO off\r\n');
+  assert.deepStrictEqual(H.launcher('copilot', win(other)), { command: 'copilot', prefix: [] });
+  assert.deepStrictEqual(H.launcher('copilot', win()), { command: 'copilot', prefix: [] });
+  // The run starts what the launcher says, with the script before the CLI's own arguments.
+  const seen = [];
+  const host = H.create({ bin: 'copilot', launcher: win(npm), spawn: fakeCopilot(seen, { stdout: COPILOT_OK('done') }) });
+  const r = await host.run({ role: 'cutter', agent: null, prompt: 'p', cwd: os.tmpdir(), project: os.tmpdir() });
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(seen[0].bin, node);
+  assert.deepStrictEqual(seen[0].args.slice(0, 3), [path.join(pkg, 'npm-loader.js'), '-p', 'p']);
+});
+
 test('copilot host: the factory runs end to end through it', async () => {
   const { root, dir } = project();
   const H = require('../tools/factory/hosts/copilot');

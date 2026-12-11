@@ -4,7 +4,7 @@ AI-Native development toolkit for Microsoft Dynamics 365 Business Central.
 This directory is maintained directly as the Claude Code edition of ALDC (see
 [SURFACE.md](SURFACE.md)); runtime rules are in [docs/claude-runtime.md](docs/claude-runtime.md).
 
-**Current version: 6.0.4.** It is the version installed from the marketplace below and the
+**Current version: 6.0.5.** It is the version installed from the marketplace below and the
 one the local factory runs. See the [changelog](../CHANGELOG.md).
 
 ## Prerequisites
@@ -31,7 +31,7 @@ analyzer brakes, listed in this marketplace from `javiarmesto/aldc-verify-plugin
 **bcquality** (Microsoft's BCQuality, from its own marketplace). Add BCQuality's
 marketplace first, or the install stops with *"Is the bcquality marketplace added?"*.
 
-<img src="../docs/assets/images/claude-code-install-en.svg" alt="Install ALDC for Claude Code 6.0.4 in four steps" width="760">
+<img src="../docs/assets/images/claude-code-install-en.svg" alt="Install ALDC for Claude Code 6.0.5 in four steps" width="760">
 
 ### 1. From the marketplace (recommended)
 
@@ -63,7 +63,7 @@ claude plugin marketplace update aldc-marketplace
 claude plugin update aldc@aldc-marketplace
 ```
 
-Open a new session and check that `/plugin` shows `aldc` 6.0.4. The project files copied by
+Open a new session and check that `/plugin` shows `aldc` 6.0.5. The project files copied by
 `/aldc:al-initialize` (rules, `CLAUDE.md`) are updated separately: run it again and review
 the preview.
 
@@ -223,7 +223,7 @@ When a session stops partway, the next one is told at start which requirement is
 
 ## Unattended factory
 
-**Status (6.0.4).** The local factory (`factory.js`) is available, with human review and sign-off: a person approves the spec, checks the `signoff` list and reviews the branch before it is merged. Without a test command, tests are compiled but not run. The GitHub issue-label trigger is still a preview: it has not run on GitHub yet.
+**Status (6.0.5).** The local factory (`factory.js`) is available, with human review and sign-off: a person approves the spec, checks the `signoff` list and reviews the branch before it is merged. Without a test command, tests are compiled but not run. The GitHub issue-label trigger is still a preview: it has not run on GitHub yet.
 
 `tools/factory/factory.js <req>` takes an approved spec to an integrated, reviewed branch with no human in between. It is a dependency-free Node runner that decides the order and enforces the caps. It never calls a model itself.
 
@@ -233,11 +233,37 @@ When a session stops partway, the next one is told at start which requirement is
 - **Resuming.** Running the factory again resumes from the files.
 - **Retro on close.** Every run that launched a role ends with a retro role, finished or blocked. It reads `factory-run.json`, the results and the reviews, and writes `retro.md` with proposals for rules, skills, `crew.json` and `memory.md`. It never applies them: the runner puts back any tracked file the retro changed, and the retro never changes the outcome.
 - **Trigger by issue label (preview).** `templates/github/aldc-factory.yml` is a GitHub workflow to copy into your project. Labelling an issue `aldc-factory` runs the factory for the `req: <name>` the issue body gives, on a GitHub-hosted runner, and opens a draft PR from `aldc/<req>`. The approved spec must already be committed. The workflow installs the Claude Code CLI and the plugins itself instead of using `claude-code-action`, because the runner already starts one `claude -p` per role. The compile and test commands come from repository variables; without them, the run reports the build and the tests as not-run.
-- **Other hosts.** The `fake` adapter runs the whole flow in tests, with no model. The copilot and codex adapters share the same contract and come later.
+- **Other hosts.** The `fake` adapter runs the whole flow in tests, with no model. The `copilot` adapter runs each role with GitHub Copilot CLI (preview, below). A codex adapter shares the same contract and comes later.
 
 ```
 node tools/factory/factory.js <req> --project . --host claude --verify "<compile command>"
 ```
+
+### On GitHub Copilot CLI (preview)
+
+Copilot CLI loads this plugin as it is. Measured with Copilot CLI 1.0.124 running offline against a stub model: the factory finishes, each role is delegated to its `aldc:` agent, the plugin's hooks act, and `aldc-verify` 0.4.3 stops AL that does not compile. It has not been run against GitHub's models, so the cost in AI credits, the credit cap and how a real model follows the delegation are still open.
+
+Copilot CLI does not install a plugin's dependencies, so install the three plugins:
+
+```
+copilot plugin install javiarmesto/ALDC-AL-Development-Collection:claude-plugin
+copilot plugin install javiarmesto/aldc-verify-plugin
+copilot plugin marketplace add microsoft/BCQuality
+copilot plugin install bcquality@bcquality
+```
+
+`copilot plugin list` then shows `aldc`, `aldc-verify` and `bcquality`. The CLI warns that an install by repository is deprecated in favour of `plugin@marketplace`. The factory plugin is not in the marketplace Copilot CLI reads from this repository (`.github/plugin/marketplace.json`): its `aldc` entry is the 5.3.0 collection, and Copilot CLI names a plugin's agents after its marketplace entry, so another entry name would not give the `aldc:` agents the factory asks for. To try the plugin without installing it, set `ALDC_FACTORY_PLUGIN_DIRS` to `<clone>/claude-plugin` and a checkout of `aldc-verify-plugin` (separated by `;` on Windows, `:` elsewhere).
+
+Run the factory from the plugin's folder: a clone (`<clone>/claude-plugin`) or the installed copy under the CLI's `installed-plugins/_direct/`.
+
+```
+node <plugin folder>/tools/factory/factory.js <req> --project . --host copilot --verify "<compile command>"
+```
+
+- The approved spec is read from `.claude/plans/<req>/` and worktrees go under `.claude/worktrees`, as on Claude Code.
+- `ALDC_FACTORY_MODEL` sets the model of every role. Unset, each agent's own model or the CLI default is used.
+- `ALDC_FACTORY_AGENT_MODE=agent` makes the role's agent the session instead of delegating to it.
+- `ALDC_FACTORY_COPILOT` names the executable (default `copilot`). On Windows an npm install leaves a `copilot.cmd` shim, which cannot take a prompt with line breaks; the adapter then runs the package's launcher script with Node. That case was checked with a simulated layout, not on Windows.
 
 ## Removed in 6.0.0
 
@@ -273,7 +299,7 @@ CI-gated steps.
 
 ## En castellano
 
-**Versión actual: 6.0.4**, la que instala el marketplace y la que ejecuta la fábrica local.
+**Versión actual: 6.0.5**, la que instala el marketplace y la que ejecuta la fábrica local.
 
 **Requisitos.** Claude Code CLI reciente (2.1.278 o posterior), Node.js 20+ en el `PATH`, Git,
 un compilador AL (`alc.exe` de la extensión AL Language de VS Code en Windows, o la
@@ -281,7 +307,7 @@ herramienta dotnet `al` en cualquier plataforma), un proyecto AL con `app.json` 
 símbolos en `.alpackages`, y el marketplace de BCQuality. Opcionales: Python 3.9+ para
 Doctor y un sandbox de Business Central. ALDC no instala ninguno de ellos.
 
-<img src="../docs/assets/images/claude-code-install-es.svg" alt="Instala ALDC para Claude Code 6.0.4 en cuatro pasos" width="760">
+<img src="../docs/assets/images/claude-code-install-es.svg" alt="Instala ALDC para Claude Code 6.0.5 en cuatro pasos" width="760">
 
 **Instalación desde el marketplace (recomendada):**
 
@@ -302,6 +328,15 @@ sesión sin instalar: `claude --plugin-dir <clon>/claude-plugin`. En sesiones en
 `/aldc:review`), análisis sin editar (`/aldc:audit`, `/aldc:triage`) y fábrica desatendida
 (`node tools/factory/factory.js <req>`), con aprobación humana de la spec antes y revisión de
 la lista `signoff` y de la rama después. El disparo desde una issue de GitHub sigue en preview.
+
+**Fábrica con GitHub Copilot CLI (preview).** Copilot CLI carga este plugin tal cual. Medido
+con Copilot CLI 1.0.124 sin conexión y un modelo simulado: la fábrica termina, cada rol se
+delega en su agente `aldc:`, los hooks actúan y `aldc-verify` 0.4.3 para el AL que no compila.
+Falta ejecutarla con los modelos de GitHub (coste en créditos, tope de créditos y si un modelo
+real sigue la delegación). Copilot CLI no instala las dependencias de un plugin: los comandos
+de instalación de los tres plugins y las variables están en
+[On GitHub Copilot CLI (preview)](#on-github-copilot-cli-preview). Se lanza con
+`node <carpeta del plugin>/tools/factory/factory.js <req> --project . --host copilot`.
 
 ## License
 

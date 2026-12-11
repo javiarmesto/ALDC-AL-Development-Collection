@@ -108,11 +108,11 @@
     "tools/context-doctor/aldc_context_doctor.py": "8792be3dd86d3716c5fe08afc6477e21bed90f4855828046f1b11e5915660d5a"
   },
   "outputs": {
-    ".claude-plugin/marketplace.json": "928060f29cd6a85d147adbaa3c8b15cdbdef5f8a68f2089f7850a22f4cdf0f7d",
-    ".claude-plugin/plugin.json": "2598fc42c573d93e4329c04b8120579379da4d29142adde5cca544a17fabd361",
+    ".claude-plugin/marketplace.json": "5973e08bcc5383c651d83a0d3d245cb83fc84d4a4b197042beed85b35cb156aa",
+    ".claude-plugin/plugin.json": "35359b9b014f11cea05bc6b418001bfa642b6e2ce930ee819aefa5a29525428b",
     ".mcp.json": "085c9a97ebd647d44dd6dc6f82c3cc79a57afcf53438f4d0251d7054bcb4522b",
     "CLAUDE.md": "0f9f41140675e3ee5c6791f9318e0f59bf0df6b700a698571835f1a11dc4591a",
-    "README.md": "c3c75785241672052cdbf503dccbf8346f7023718af583b2824c354c8e902df1",
+    "README.md": "8f53850d3c269e9dbd35cc6ad808474d30f8a2ee87e672352373dfd0d837e7f2",
     "SURFACE.md": "42cf5c8f6bad74534fc19b2a4b5ef9243f736eda7ad07d6bbebf7136c142de12",
     "agents/al-architect.md": "48ab9c4868dbbfd3637f805f13322345b9bd87fe49c6d41e3773a5e78ff7eee9",
     "agents/al-conductor.md": "7eb54ad4f4f4fe65d62adb2b9659cdcb5649e0b647864147daa0d26756359b58",
@@ -220,7 +220,7 @@
     "tools/factory/crew.json": "2599acfb17aa971394ed820729451840c5cc164cab55cbd3aec70a4f9bf2ffc3",
     "tools/factory/factory.js": "b8a57a6a558f8793437fcb9f065bb5806b8ffd4e88c96b2190495ca009058aae",
     "tools/factory/hosts/claude.js": "369f6b22b7139aae9053d9b67fa97506e09e9d8bd2e781a63baccf23563fd7cf",
-    "tools/factory/hosts/copilot.js": "7ea23734ba3da159f60db8468bf78f9c94efa57af727f9326a4f909620f4f868",
+    "tools/factory/hosts/copilot.js": "4764a33b79b8dff9f473e2898a56664f5ba26fa37f612eb66afdbeb5d03e63ec",
     "tools/factory/hosts/fake.js": "16e7c900427f37339613b36cae1d996562ab4d6c3d3e164c4a8ebbae6559349f",
     "tools/tickets/integrate.js": "96e9d2c3ea9c861bc1ef0c62011a09e4e50ee6fef39f5db0d92301697d844d81",
     "tools/tickets/lib.js": "a1772a6f796c397565ccb755d204a3298a91c676b98382ab159ca7fd355cae95",

@@ -14,7 +14,8 @@
 // Options (create) or environment:
 //   model       ALDC_FACTORY_MODEL         passed as --model; unset = the agent's own or the CLI default
 //   pluginDirs  ALDC_FACTORY_PLUGIN_DIRS   path-delimited list passed as --plugin-dir
-//   bin         ALDC_FACTORY_COPILOT       the copilot executable (default: copilot)
+//   bin         ALDC_FACTORY_COPILOT       the copilot executable (default: copilot), or the CLI package's
+//                                          launcher script (a .js file), which is run with this Node
 //   deny        ALDC_FACTORY_DENY          comma-separated --deny-tool patterns
 //   usdPerCredit                           price of one AI credit (default 0.01 USD)
 //   mode        ALDC_FACTORY_AGENT_MODE    "delegate" (default) or "agent"
@@ -33,6 +34,34 @@ const path = require('path');
 
 const DENY = ['shell(git push)', 'shell(git merge)'];
 const MIN_CREDITS = 30;   // the CLI's own floor for --max-ai-credits
+
+/**
+ * What to start for `bin`. A script (.js, .mjs, .cjs) runs with this Node. On Windows a spawn with no
+ * shell starts only an .exe, and an npm install of the CLI leaves a `copilot.cmd` shim on the PATH;
+ * a .cmd cannot be given a prompt with line breaks. So there, for a bare name: an .exe on the PATH is
+ * left to the system; with none, the launcher script of the package next to the .cmd shim (the `bin`
+ * of its package.json) runs with this Node. A path to such a .cmd is resolved the same way.
+ * Checked with a simulated layout; not run on Windows.
+ */
+function launcher(bin, { platform = process.platform, env = process.env, node = process.execPath } = {}) {
+  if (/\.[cm]?js$/i.test(bin)) return { command: node, prefix: [bin] };
+  const asIs = { command: bin, prefix: [] };
+  if (platform !== 'win32') return asIs;
+  const shim = /\.cmd$/i.test(bin), bare = !/[\\/]/.test(bin) && !path.extname(bin);
+  if (!shim && !bare) return asIs;
+  const name = path.basename(bin).replace(/\.cmd$/i, '');
+  const dirs = shim ? [path.dirname(bin)] : String(env.PATH || env.Path || '').split(';').filter(Boolean);
+  if (bare && dirs.some((d) => fs.existsSync(path.join(d, name + '.exe')))) return asIs;
+  for (const d of dirs.filter((x) => fs.existsSync(path.join(x, name + '.cmd')))) {
+    const pkg = path.join(d, 'node_modules', '@github', 'copilot');
+    try {
+      const b = JSON.parse(fs.readFileSync(path.join(pkg, 'package.json'), 'utf8')).bin;
+      const script = path.join(pkg, typeof b === 'string' ? b : b[name] || Object.values(b)[0]);
+      if (fs.existsSync(script)) return { command: node, prefix: [script] };
+    } catch { /* not the CLI's npm shim: try the next one */ }
+  }
+  return asIs;
+}
 
 /** The JSONL records of a `copilot -p --output-format json` run; lines that are not JSON are skipped. */
 function records(stdout) {
@@ -64,6 +93,7 @@ function create(options = {}) {
   const deny = options.deny || (process.env.ALDC_FACTORY_DENY ? process.env.ALDC_FACTORY_DENY.split(',').map((s) => s.trim()).filter(Boolean) : DENY);
   const usdPerCredit = options.usdPerCredit || 0.01;
   const spawnImpl = options.spawn || spawn;
+  const start = launcher(bin, options.launcher);
   const mode = options.mode || process.env.ALDC_FACTORY_AGENT_MODE || 'delegate';
   const delegates = (call) => !!call.agent && mode === 'delegate';
   const delegated = (call) => [
@@ -96,13 +126,13 @@ function create(options = {}) {
         const started = Date.now();
         const usageFile = path.join(os.tmpdir(), `aldc-copilot-usage-${process.pid}-${++n}-${started}.json`);
         const env = { ...process.env, ALDC_GATES: 'pre-approved' };
-        const child = spawnImpl(bin, argsFor(call, usageFile), { cwd: call.cwd, env, windowsHide: true });
+        const child = spawnImpl(start.command, [...start.prefix, ...argsFor(call, usageFile)], { cwd: call.cwd, env, windowsHide: true });
         let stdout = '', stderr = '';
         child.stdout?.on('data', (d) => { stdout += d; });
         child.stderr?.on('data', (d) => { stderr += d; });
         const timer = call.timeoutMs ? setTimeout(() => child.kill('SIGTERM'), call.timeoutMs) : null;
         const usage = () => { try { return JSON.parse(fs.readFileSync(usageFile, 'utf8')); } catch { return null; } finally { fs.rmSync(usageFile, { force: true }); } };
-        child.on('error', (e) => { if (timer) clearTimeout(timer); usage(); resolve({ ok: false, exit: 127, cost: 0, seconds: (Date.now() - started) / 1000, text: '', session: null, error: `${bin}: ${e.message}` }); });
+        child.on('error', (e) => { if (timer) clearTimeout(timer); usage(); resolve({ ok: false, exit: 127, cost: 0, seconds: (Date.now() - started) / 1000, text: '', session: null, error: `${bin}: ${e.message}` + (process.platform === 'win32' ? '. On Windows, set ALDC_FACTORY_COPILOT to copilot.exe or to the launcher script (.js) of the @github/copilot package' : '') }); });
         child.on('close', (code) => {
           if (timer) clearTimeout(timer);
           const s = summary(records(stdout), delegates(call) ? call.agent : null);
@@ -126,4 +156,4 @@ function create(options = {}) {
   };
 }
 
-module.exports = { create, records, summary, cost };
+module.exports = { create, records, summary, cost, launcher };
