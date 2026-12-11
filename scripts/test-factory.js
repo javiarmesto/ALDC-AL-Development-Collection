@@ -549,9 +549,11 @@ test('work.dir: project aldc.yaml and ALDC_WORK_DIR move the worktrees; the fold
   }
   fs.writeFileSync(path.join(root, 'aldc.yaml'), 'work:\n  dir: ".factory"\n');
   git(root, 'add', 'aldc.yaml'); git(root, ...ID, 'commit', '-qm', 'config');
-  // The implementer leaves gate state in its worktree's working folder, as a compile gate does.
+  // Each implementer leaves gate state in its worktree: T-01 in the working folder, T-02 under .claude,
+  // where aldc-verify writes it whatever the working folder is.
   const s = script((c) => (c.role === 'implementer' ? { cost: 0.5,
-    files: { [`App/src/${c.ticket}.Codeunit.al`]: `codeunit ${RANGES[c.ticket]} "Feature ${c.ticket}"\n{\n}\n`, '.factory/.aldc-verify/state.json': JSON.stringify({ lastGreen: true, history: [{ ok: true }] }) },
+    files: { [`App/src/${c.ticket}.Codeunit.al`]: `codeunit ${RANGES[c.ticket]} "Feature ${c.ticket}"\n{\n}\n`,
+      [`${c.ticket === 'T-01' ? '.factory' : '.claude'}/.aldc-verify/state.json`]: JSON.stringify({ lastGreen: true, history: [{ ok: true }] }) },
     text: `## ${c.ticket} Implementation Summary\n\n### Shared File Entries\n- none\n` } : null));
   const { run, calls } = await factory(root, s);
   assert.strictEqual(run.outcome, 'finished', run.reason);
@@ -560,7 +562,8 @@ test('work.dir: project aldc.yaml and ALDC_WORK_DIR move the worktrees; the fold
   const rec = JSON.parse(fs.readFileSync(path.join(dir, 'tickets', 'T-01.integration.json'), 'utf8'));
   assert.deepStrictEqual(rec.gate, { lastGreen: true, history: [{ ok: true }] });
   assert.deepStrictEqual(rec.files, ['App/src/T-01.Codeunit.al']);
-  assert.strictEqual(git(root, 'ls-files', '.factory'), '', 'nothing of the working folder is on the branch');
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'tickets', 'T-02.integration.json'), 'utf8')).gate, { lastGreen: true, history: [{ ok: true }] }, 'the gate state aldc-verify leaves under .claude');
+  assert.strictEqual(git(root, 'ls-files', '.factory', '.claude'), '', 'nothing of the working folder or the gate state is on the branch');
   assert.deepStrictEqual(L.unshipped(root), ['.factory', '.github/plans', '.github/audits', '.claude', '.agents', '.aldc']);
   // The environment wins over the file, for one run.
   process.env.ALDC_WORK_DIR = '.run';

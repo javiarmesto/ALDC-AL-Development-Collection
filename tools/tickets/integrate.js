@@ -158,12 +158,18 @@ function removeWorktree(project, worktree, branch) {
   return leftover;
 }
 
-/** The compile gate's own record inside a worktree (aldc-verify state), kept before the worktree goes. */
+/**
+ * The compile gate's own record inside a worktree (aldc-verify state), kept before the worktree goes.
+ * aldc-verify (0.4.x) writes it under .claude on every host, whatever work.dir is, so that is read too.
+ */
 function gateEvidence(worktree, work) {
-  try {
-    const s = JSON.parse(fs.readFileSync(path.join(worktree, work, '.aldc-verify', 'state.json'), 'utf8'));
-    return { lastGreen: !!s.lastGreen, history: (s.history || []).slice(-8) };
-  } catch { return null; }
+  for (const dir of [...new Set([work, '.claude'])]) {
+    try {
+      const s = JSON.parse(fs.readFileSync(path.join(worktree, dir, '.aldc-verify', 'state.json'), 'utf8'));
+      return { lastGreen: !!s.lastGreen, history: (s.history || []).slice(-8) };
+    } catch { /* not there: try the next one */ }
+  }
+  return null;
 }
 
 function findTicket(project, req, id) {
