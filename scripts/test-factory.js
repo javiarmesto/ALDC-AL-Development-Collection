@@ -224,6 +224,61 @@ test('6.0.4 (H5): the same integration refusal twice blocks the ticket at once; 
   assert.match(fs.readFileSync(path.join(root, '.github', 'plans', 'demo', 'tickets', 'T-03.result.md'), 'utf8'), /same problems/);
 });
 
+test('6.0.8: a cutter that builds the tickets itself is undone, and the crew builds them', async () => {
+  const { root, dir } = project();
+  const plans = '.github/plans/demo';
+  const done = (id) => ticket(id).replace('status: ready', 'status: done');
+  const { run, calls } = await factory(root, script((call) => (call.role !== 'cutter' ? null : { cost: 0.5, files: {
+    [`${plans}/tickets/criteria.md`]: '# Criteria\n\n- AC-01: one\n- AC-02: two\n- AC-03: three\n',
+    [`${plans}/tickets/T-01.md`]: done('T-01'), [`${plans}/tickets/T-02.md`]: done('T-02'), [`${plans}/tickets/T-03.md`]: done('T-03'),
+    [`${plans}/tickets/T-01.result.md`]: '# T-01 result\n\n- built in the main session\n',
+    [`${plans}/demo-complete.md`]: '## Plan Complete\n\nimplemented directly in the main session, no worktrees or subagents\n',
+    'App/src/Cutter.Codeunit.al': 'codeunit 50100 "Built By The Cutter"\n{\n}\n',
+    'App/app.json': JSON.stringify({ name: 'Demo', idRanges: [{ from: 50100, to: 50149 }], changedByTheCutter: true }),
+  } })));
+  assert.strictEqual(run.outcome, 'finished', run.reason);
+  const over = run.steps.find((s) => s.kind === 'overreach');
+  assert.ok(over, 'the overreach is in the log');
+  assert.strictEqual(over.role, 'cutter');
+  assert.deepStrictEqual([...over.files].sort(), ['App/app.json', 'App/src/Cutter.Codeunit.al']);
+  assert.deepStrictEqual(over.tickets, ['T-01', 'T-02', 'T-03']);
+  assert.deepStrictEqual([...over.removed].sort(), ['demo-complete.md', 'tickets/T-01.result.md']);
+  assert.ok(over.stash, 'what the cutter wrote is kept in a stash');
+  assert.match(git(root, 'stash', 'list'), /what the cutter changed outside its job/);
+  assert.match(git(root, 'show', '--stat', '--format=', 'stash@{0}^3'), /Cutter\.Codeunit\.al/);   // untracked files live in the stash's third parent
+  // The crew built the tickets: three implementers, a reporter, and none of the cutter's code on the branch.
+  assert.strictEqual(calls.filter((c) => c.role === 'implementer').length, 3);
+  assert.ok(calls.some((c) => c.role === 'reporter'), 'the report is written by the reporter');
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'demo-complete.md'), 'utf8'), '# Done\n');
+  assert.ok(!fs.existsSync(path.join(root, 'App', 'src', 'Cutter.Codeunit.al')));
+  assert.doesNotMatch(fs.readFileSync(path.join(root, 'App', 'app.json'), 'utf8'), /changedByTheCutter/);
+  assert.match(fs.readFileSync(path.join(dir, 'tickets', 'T-01.result.md'), 'utf8'), /\*\*Integration:\*\* merged/);
+  // A cutter that only cuts leaves no such step.
+  const clean = project();
+  const ok = await factory(clean.root, script());
+  assert.ok(!ok.run.steps.some((s) => s.kind === 'overreach'));
+});
+
+test('6.0.8: the reviewer gets the diff and what the runner built, the log names what gated, and the cutter is told to stop', async () => {
+  const { root } = project();
+  let n = 0;
+  const { run, calls } = await factory(root, script((call) => (call.role === 'spec-reviewer' && ++n === 1 ? { text: REVIEW([{ id: 'agent:x', severity: 'major', message: 'the page has no grant', location: { file: PERMS, line: 3 } }]) } : null)));
+  assert.strictEqual(run.outcome, 'finished', run.reason);
+  const reviews = run.steps.filter((s) => s.kind === 'review');
+  assert.deepStrictEqual(reviews[0].findings, [{ id: 'agent:x', severity: 'major', message: 'the page has no grant' }]);
+  assert.strictEqual(reviews[1].findings, undefined);
+  const brief = calls.find((c) => c.role === 'spec-reviewer').prompt;
+  assert.match(brief, /Evidence from the runner \(you have no shell\): build not-run \(no verify command\); tests not-run \(no test command\)/);
+  assert.match(brief, /Diff against the base [0-9a-f]{12}:/);
+  assert.match(brief, /\+codeunit 50100 "Feature T-01"/);
+  const cut = calls.find((c) => c.role === 'cutter').prompt;
+  assert.match(cut, /Then stop: the runner builds each ticket after you/);
+  assert.match(cut, /leave every ticket's status as ready/);
+  const skill = fs.readFileSync(path.join(__dirname, '..', 'claude-plugin', 'skills', 'tickets', 'SKILL.md'), 'utf8');
+  assert.doesNotMatch(skill, /approved-cut gate, then continue/);
+  assert.match(skill, /This workflow builds nothing/);
+});
+
 test('6.0.7: shared-file entries are read from an earlier answer when the last one has none, and a ticket left without them is logged', () => {
   const summary = '## T-02 Implementation Summary\n\n### Shared File Entries\n- src/Security/BRIUser.PermissionSet.al: page "BRI Add Comment" = X\n\n### Issues / Notes\n- none\n';
   assert.deepStrictEqual(F.sharedFrom({ text: summary }), { entries: [{ file: 'src/Security/BRIUser.PermissionSet.al', line: 'page "BRI Add Comment" = X' }], section: true, earlier: false });

@@ -1,5 +1,36 @@
 # ALDC Changelog
 
+## [Claude Code plugin 6.0.8] - 2026-12-11
+
+Found by the second complete run of the factory on Copilot CLI on Windows, with 6.0.7. `aldc` and `aldc-extras` move to 6.0.8.
+
+### Fixed
+- **The role that cuts the tickets could build them, and the run went on as if the crew had.** In that run the cutter, after cutting, implemented both tickets in the main checkout, marked them `done`, wrote their results and the final report, and tried to start the certified review: 461 seconds and 0.53 USD. No implementer ran, so there was no worktree, no compile gate per ticket and no integration check, and the final report was the cutter's. The runner now holds the cutter to the cut. What it changed in files that ship is set aside in one `git stash` (nothing is lost), tickets it marked built go back to `ready`, the results and the report it wrote are removed, and the log gets an `overreach` step that names all of it. The crew then builds the tickets. The reporter is held the same way.
+- **The tickets skill said "then continue" after the approved-cut gate in pre-approved mode.** A session read it as "go on and build". It now says the workflow ends there, builds nothing and starts no other workflow. The cutter's brief says the same.
+- **The final reviewer had no way to see what only a shell shows.** It left "unchanged" and "compiles" as not evaluated for want of a diff and of build evidence. Its brief now carries the diff against the base (up to 60000 characters) and what the runner itself built and tested, with not-run said as not-run.
+- **The log did not say what gated a review.** The report file is overwritten by the next attempt, so the finding that caused a correction was lost. The `review` step now lists its gating findings.
+
+### Measured on Windows (Copilot CLI, plugin 6.0.7, `aldc-verify` 0.4.3, GitHub's models, the same AL app)
+- The run finished: 18 steps, 1.70 USD, 809 seconds.
+- The corrections of 6.0.7 held: the first final review gated (`gating: 1`), the integration step corrected and committed, the second review did not gate; the matrix read the reviewer's criteria (seven met, two not evaluated); every BCQuality article got its own disposition.
+- No implementer ran, for the reason above. The reporter and the shared-file log of 6.0.7 were therefore not exercised.
+- Checked on Linux with Copilot CLI offline, a stub model and the real compiler: a cutter that builds everything is undone (six files in the stash, two tickets back to `ready`, three plan files removed), both implementers build in their worktrees behind the compile gate, the reporter writes the report and the result compiles with no errors.
+- Still open: the runner has no build command unless `--verify` is given, so on this host its own build stays not-run; a minor finding is reported and not corrected (a duplicated tooltip text shipped in that run); after a correction made by the validation step the review and the matrix are not run again; there is no certified BCQuality review on the Copilot host; the credit cap; `agent` mode on Windows.
+
+### En castellano
+
+Encontrado en la segunda ejecución completa de la fábrica con Copilot CLI en Windows, ya con la 6.0.7. `aldc` y `aldc-extras` pasan a la 6.0.8.
+
+**Corregido**
+- **El rol que corta los tickets podía construirlos, y la ejecución seguía como si lo hubiera hecho el equipo.** Tras el corte implementó los dos tickets en la carpeta principal, los marcó como hechos y escribió sus resultados y el informe final (461 segundos, 0,53 USD). No se ejecutó ningún implementador: ni worktrees, ni puerta de compilación por ticket, ni control de integración. Ahora la fábrica lo deshace: guarda en un `git stash` lo que cambió en ficheros del producto, devuelve los tickets a `ready`, borra los resultados y el informe que escribió y lo anota en un paso `overreach`. Después construye el equipo. Al informador se le aplica lo mismo.
+- **La skill de tickets decía "then continue" tras aprobar el corte en modo pre-aprobado**, y una sesión lo leyó como "sigue y construye". Ahora dice que el flujo termina ahí.
+- **El revisor final no podía ver lo que solo enseña una terminal.** Su encargo lleva ahora el diff contra la base y lo que la fábrica compiló y probó.
+- **El registro no decía qué hallazgo había frenado una revisión.** El paso `review` los lista.
+
+**Medido en Windows**
+- La ejecución terminó: 18 pasos, 1,70 USD, 809 segundos. Las correcciones de la 6.0.7 funcionaron: la revisión final frenó, se corrigió y la segunda pasó.
+- Pendiente: la fábrica no tiene comando de compilación propio si no se le pasa `--verify`; los hallazgos menores se informan pero no se corrigen; no hay revisión certificada de BCQuality en el host de Copilot; el tope de créditos; el modo `agent` en Windows.
+
 ## [Claude Code plugin 6.0.7] - 2026-12-11
 
 Defects found by the first complete run of the factory on Copilot CLI on Windows with GitHub's models. They are in the factory runner, so they apply to Claude Code as well. `aldc` and `aldc-extras` move to 6.0.7.

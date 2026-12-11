@@ -242,6 +242,18 @@ function commitIntegration(project, req, message) {
   return { status: 'committed', commit: out(git(project, ['rev-parse', 'HEAD'])), files: files.map((f) => f.file) };
 }
 
+/**
+ * Set aside files that ship and that a role changed outside its job (6.0.8): one stash, so nothing
+ * is lost and the checkout is as it was. { status: 'clean' | 'stashed', ref, files }.
+ */
+function setAside(project, files, message) {
+  if (!files.length) return { status: 'clean', files: [] };
+  git(project, [...identity(project), 'stash', 'push', '--include-untracked', '--quiet', '-m', message, '--', ...files]);
+  const still = changedFiles(project).map((f) => f.file).filter((f) => files.includes(f));
+  if (still.length) throw new Error(`git stash left these files changed: ${still.join(', ')}`);
+  return { status: 'stashed', ref: out(git(project, ['rev-parse', '--short', 'stash@{0}'], { allowFail: true })) || null, files };
+}
+
 /** Linked worktrees of agents: under <work.dir>/worktrees/ or on a worktree-agent-* branch. */
 function agentWorktrees(project) {
   const mark = `/${workDir(project).dir}/worktrees/`;
@@ -300,4 +312,4 @@ function main(argv) {
 }
 
 if (require.main === module) process.exitCode = main(process.argv);
-module.exports = { checkout, prepare, integrateTicket, discard, commitIntegration, cleanup, status, objectsIn, matchesShared, changedFiles, agentWorktrees, worktreesRoot, main };
+module.exports = { checkout, prepare, integrateTicket, discard, commitIntegration, setAside, cleanup, status, objectsIn, matchesShared, changedFiles, agentWorktrees, worktreesRoot, main };

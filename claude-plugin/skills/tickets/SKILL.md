@@ -53,6 +53,6 @@ Run `node "${CLAUDE_PLUGIN_ROOT}/tools/tickets/tickets.js" validate <req> --proj
 Present the cut as a table: ticket, title, `depends_on`, `mode`, IDs and criteria. Add the output of `tickets.js status <req>`.
 
 - `human` mode: stop and wait for explicit approval. A change the human asks for goes back to step 3.
-- `pre-approved` mode: append the cut and its validation to `<req>/decisions.md` as the approved-cut gate, then continue.
+- `pre-approved` mode: append the cut and its validation to `<req>/decisions.md` as the approved-cut gate. That ends this workflow.
 
-Building is `/aldc:conduct <req>`. With tickets present, the Conductor dispatches them one by one and resumes from their status.
+This workflow builds nothing: it does not implement a ticket, change a ticket's status, or start the Conductor or another workflow. Whoever started it goes on with its own next step: the Conductor when it ran the cut, the factory runner when it did, the human otherwise. Building is `/aldc:conduct <req>`. With tickets present, the Conductor dispatches them one by one and resumes from their status.
