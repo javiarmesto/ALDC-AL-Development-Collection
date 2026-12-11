@@ -118,7 +118,7 @@ test('5.5.0: aldc declares aldc-verify and bcquality as dependencies and the ses
     assert.deepStrictEqual(market.allowCrossMarketplaceDependenciesOn, ['bcquality']);
     const aldc = market.plugins.find((p) => p.name === 'aldc');
     assert.deepStrictEqual(aldc.dependencies, manifest.dependencies, 'repeated in the entry so a blocked install fails loudly');
-    assert.deepStrictEqual(market.plugins.find((p) => p.name === 'aldc-verify').source, { source: 'github', repo: 'javiarmesto/aldc-verify-plugin', ref: 'v0.4.2' });
+    assert.deepStrictEqual(market.plugins.find((p) => p.name === 'aldc-verify').source, { source: 'github', repo: 'javiarmesto/aldc-verify-plugin', ref: 'v0.4.3' });
     // The entry version must match the tag its ref pins, or an update may not see the new release.
     const verifyEntry = market.plugins.find((p) => p.name === 'aldc-verify');
     assert.strictEqual('v' + verifyEntry.version, verifyEntry.source.ref, 'aldc-verify entry version matches its ref');
