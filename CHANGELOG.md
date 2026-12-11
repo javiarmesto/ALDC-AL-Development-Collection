@@ -1,12 +1,22 @@
 # ALDC Changelog
 
-## [Unreleased] - Copilot port, phase 0: a host-neutral factory core
+## [Unreleased] - Copilot port: a host-neutral factory core (phase 0) and a Copilot CLI host (phase 1)
 
-First step of taking the factory to GitHub Copilot (CLI, app, cloud agent). No host adapter for Copilot yet: this removes what tied the core to one host. On the Claude Code surface nothing changes.
+Taking the factory to GitHub Copilot (CLI, app, cloud agent). Phase 0 removes what tied the core to one host. Phase 1 adds the Copilot CLI host adapter. On the Claude Code surface nothing changes.
+
+### Added
+- **Copilot CLI host adapter** (`tools/factory/hosts/copilot.js`, `factory.js --host copilot`). One `copilot -p` per role: `--agent` for the role's agent, `--plugin-dir` for the plugin, `--add-dir` for the plan folder when the role runs in a worktree, `--allow-all --no-ask-user` because the run is unattended, and `--deny-tool` for `git push` and `git merge`, which the runner does itself. The answer is the last assistant message of the JSONL output; the cost is the AI credits of `--usage-output-file` at 0.01 USD each; the role budget becomes `--max-ai-credits` (at least 30, the CLI's floor). Settings: `ALDC_FACTORY_COPILOT`, `ALDC_FACTORY_MODEL`, `ALDC_FACTORY_PLUGIN_DIRS`, `ALDC_FACTORY_DENY`.
+- **An opt-in test runs the factory through the real Copilot CLI** (`ALDC_COPILOT_BIN=<copilot> node --test scripts/test-copilot-live.js`). The CLI runs offline against a stub model provider, so it needs no model and no sign-in. With Copilot CLI 1.0.124 and the 6.0.4 Claude Code plugin loaded as it is, the run finishes: research, cut, two implementers in parallel worktrees, integration, review, validation, report and retro.
+
+### Measured with Copilot CLI 1.0.124 (offline, stub model), and what is still open
+- The CLI loads the Claude Code plugin from `--plugin-dir` without changes: its skills, its MCP servers and its agents, whose names are `aldc:<agent>`.
+- **With an ALDC agent selected, the AL symbol tools are not offered to the model.** The agents list them under their Claude Code names (`mcp__al-symbols-mcp__*`); Copilot names them `al-symbols-mcp-<tool>`. A plain prompt gets them. Not fixed here.
+- The CLI warns about the `color` field of the agent files and ignores it. An agent's `model: sonnet` is used unless `--model` is passed; whether Copilot accepts that name was not checked.
+- **Not run against GitHub's models.** An offline run reports no AI credits, so the cost conversion and the behaviour of `--max-ai-credits` at the cap come from the documentation only. Whether the plugin's hooks (compile gate, evidence) fire under Copilot CLI was not measured.
 
 ### Changed
 - **The working folder is a setting, not `.claude`.** `factory.js` and `integrate.js` put ticket worktrees in `<work.dir>/worktrees` and read the compile gate's record from `<work.dir>/.aldc-verify/state.json`. `work.dir` comes from `ALDC_WORK_DIR`, then `aldc.yaml` (`work: dir:`), then `.aldc`. The Claude Code plugin ships `work: dir: ".claude"`, so its paths stay as they were; the root tools, the Copilot CLI copy and the Codex copy now use `.aldc` instead of writing under another host's folder. A value outside the project (absolute, with `..`, `.` or `.git`) is not taken.
-- **`crew.json` names the Copilot agent of each role** (`al-researcher`, `al-implementer`, `al-reviewer`), next to the Claude one. They are agent IDs as Copilot CLI derives them from the file names and are **not yet checked against a real Copilot CLI run**. A host with no entry runs a plain prompt.
+- **`crew.json` names the Copilot agent of each role** (`aldc:al-researcher`, `aldc:al-implementer`, `aldc:al-reviewer`), next to the Claude one. A host with no entry runs a plain prompt.
 - `factory.js --host` reads its default from `ALDC_FACTORY_HOST` (still `claude` when unset) and lists the adapters that ship when the name is wrong. The cutter prompt names the tickets skill before the Claude Code slash command.
 
 ### Fixed
