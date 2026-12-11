@@ -298,7 +298,11 @@ chain several in one Bash call (`$EMIT … ; $EMIT …`):
    always**. Exit 3 = no saved sign-in → "sign-in needed → `/bc-dev:al-docs-capture`". Keep
    the pending paths and warnings it prints for the card; you never open the images.
 7. **Final gate:** the summary card and one question: push / open PR (`/bc-dev:al-pr-prepare`)
-   / follow-ups. With screenshots pending, the card lists them (absolute paths, plus the
+   / follow-ups. First run `git status --porcelain -- "*.al"` on `{branch}` and in any
+   `.aldc-wt/` worktree still there: uncommitted AL files go on the card, and the same question
+   asks, once, whether to commit them, open the PR, or discard them. The same check runs
+   before you end on a stop. No new branch without asking, never merge a PR someone else
+   opened; discard only the files listed, only on that answer. With screenshots pending, the card lists them (absolute paths, plus the
    capture's warnings) and the question says that the yes approves them; the user can name
    ones to reject. Then `npx -y "$KIT" review guides/functional --lang it-IT --approve all`
    (or `--reject <ids>` first for the named ones) and commit `docs({req}): reviewed

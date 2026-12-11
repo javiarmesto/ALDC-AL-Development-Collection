@@ -32,8 +32,10 @@ and the salted project hash only:
 - AldcWork, one per closed work session (last activity more than 24 hours ago): mode
   (conductor, al-developer, main), active and wall time, human turns, AI lines by writer,
   catches, self-fixes, rejected edits, overnight resumes;
-- AldcCatch, one per catch (at most 30 per work session): where, kind, writer, fixer, latency,
-  lines, whether a night (a gap of 8 hours or more) passed between the line and the catch.
+- AldcCatch, one per catch (at most 30 per work session): catchWhere (same-session or
+  later-session; the identity dimension `where`, local or cloud, is left alone), kind, writer,
+  fixer, latency, lines, whether a night (a gap of 8 hours or more) passed between the line and
+  the catch. Only kind `correction` is a quality signal; `request` and `edit` are follow-ups.
 
 - AldcChurn, per transcript, 7, 30 and 90 days after it ended: of the AI lines it left behind,
   how many were committed as written (any branch; of those, how many reached the default branch
@@ -45,7 +47,16 @@ and the salted project hash only:
 
 At SessionEnd (`record_handoff`, from session_end.py) the session's handoff is measured on the
 AI's own lines: al-lint findings with their BCQuality rule and forbidden comments; it rides on
-the AldcWork of the last work session (lintFindings, lintMajor, commentHits, lintRules).
+the AldcWork of the last work session (lintFindings, lintMajor, commentHits, lintRules,
+handoffAt=session-end). A work session that closes any other way (a gap of 24 hours, the
+transcript abandoned, no SessionEnd) gets the same measure when the scan sends it, on the AI
+lines written in that work session, as the files are on disk then (handoffAt=close).
+
+Every event carries `schema` (EVENT_SCHEMA) and, when known, the Issue the work belongs to
+(`issueNo`, `issueSource`): the session's own link, the spec of its conductor run, the spec of
+the branch the transcript was on (emit.session_issue), else the Issue another session of this
+PC recorded for the same repo and branch (never on main/master/test/develop). The branch stays
+in the ledger record on this PC.
 
 Events are sent with the current time; the work session's own end is `workEndedAt` (epoch).
 Ledger files are deleted once their last horizon is sent.
@@ -79,6 +90,8 @@ RE_CORRECTION = re.compile(
     r"didn't|not what|missing|broken|fix|revert|undo|incorrect|not working)\b", re.I)
 RE_SKIP_PROMPT = re.compile(r"^\s*(<|\[Request interrupted|Caveat:|This session is being continued)")
 REJECT_TEXT = "doesn't want to proceed"
+RE_BRANCH = re.compile(r"^[A-Za-z0-9._/-]{1,120}$")
+EVENT_SCHEMA = 4
 
 
 def data_dir() -> str:
@@ -155,17 +168,19 @@ def _edit_payload(name: str, inp: dict) -> dict | None:
     return {"file": path, "added": added, "removed": removed}
 
 
-def transcript_events(path: str, writer: str, human: bool) -> tuple[list[tuple], list[float], str]:
-    """(events, every timestamp, cwd) of one transcript file. Events: (ts, "prompt", kind),
-    (ts, "edit", writer, payload), (ts, "reject", writer)."""
+def transcript_events(path: str, writer: str, human: bool) -> tuple[list[tuple], list[float], str, str]:
+    """(events, every timestamp, cwd, git branch) of one transcript file. Events:
+    (ts, "prompt", kind), (ts, "edit", writer, payload), (ts, "reject", writer). The branch is
+    the last one the transcript was on."""
     events: list[tuple] = []
     stamps: list[float] = []
     pending: dict[str, dict] = {}
     cwd = ""
+    branch = ""
     try:
         fh = open(path, encoding="utf-8", errors="replace")
     except OSError:
-        return events, stamps, cwd
+        return events, stamps, cwd, branch
     with fh:
         for line in fh:
             try:
@@ -180,6 +195,8 @@ def transcript_events(path: str, writer: str, human: bool) -> tuple[list[tuple],
             stamps.append(t)
             if not cwd and isinstance(d.get("cwd"), str):
                 cwd = d["cwd"]
+            if isinstance(d.get("gitBranch"), str) and RE_BRANCH.match(d["gitBranch"]):
+                branch = d["gitBranch"]
             content = (d.get("message") or {}).get("content")
             if d.get("type") == "assistant" and isinstance(content, list):
                 for b in content:
@@ -205,7 +222,7 @@ def transcript_events(path: str, writer: str, human: bool) -> tuple[list[tuple],
                     text = _human_text(d)
                     if text is not None:
                         events.append((t, "prompt", prompt_kind(text)))
-    return events, stamps, cwd
+    return events, stamps, cwd, branch
 
 
 def _subagent_writer(meta_path: str) -> str:
@@ -320,10 +337,10 @@ def analyze(transcript: str, prior: dict | None = None) -> dict:
     """The ledger record of one transcript. `prior` maps (repo, relpath, hash) to (ts, writer,
     session) for lines written in earlier sessions on this machine."""
     prior = prior or {}
-    events, stamps, cwd = transcript_events(transcript, "main", True)
+    events, stamps, cwd, branch = transcript_events(transcript, "main", True)
     sub_dir = os.path.join(os.path.splitext(transcript)[0], "subagents")
     for p in glob.glob(os.path.join(sub_dir, "agent-*.jsonl")):
-        ev, st, _ = transcript_events(p, _subagent_writer(p[:-len(".jsonl")] + ".meta.json"), False)
+        ev, st, _, _ = transcript_events(p, _subagent_writer(p[:-len(".jsonl")] + ".meta.json"), False)
         events += ev
         stamps += st
     sid = os.path.splitext(os.path.basename(transcript))[0]
@@ -422,7 +439,7 @@ def analyze(transcript: str, prior: dict | None = None) -> dict:
     for (repo, rel), m in tracked.items():
         if m:
             lines.setdefault(repo, {})[rel] = {h: [round(v[0], 1), v[1]] for h, v in m.items()}
-    return {"schema": LEDGER_SCHEMA, "session": sid, "cwd": cwd, "segments": out_segs, "lines": lines,
+    return {"schema": LEDGER_SCHEMA, "session": sid, "cwd": cwd, "branch": branch, "segments": out_segs, "lines": lines,
             "al": any(s["writers"] for s in out_segs) or any(s["catches"] for s in out_segs)}
 
 
@@ -558,15 +575,45 @@ def churn(rec: dict, histories: dict, horizon_days: int) -> dict:
 def handoff(transcript: str) -> dict:
     """Quality of what the session leaves behind, measured on the AI's own lines only: al-lint
     findings (BCQuality rule ids, severity) and forbidden comments on lines the AI wrote."""
+    rec = analyze(transcript)
+    out = measure_handoff(rec.get("lines") or {}, len(rec["segments"]) - 1)
+    out["source"] = "session-end"
+    return {"session": rec["session"], "handoff": out, "rec": rec}
+
+
+def seg_lines(rec: dict, seg: dict) -> dict:
+    """The AI lines of the record that were written in this work session."""
+    out: dict = {}
+    for repo, files in (rec.get("lines") or {}).items():
+        for rel, hs in files.items():
+            keep = {h: v for h, v in hs.items() if seg["start"] - 1 <= float(v[0]) <= seg["end"] + 1}
+            if keep:
+                out.setdefault(repo, {})[rel] = keep
+    return out
+
+
+def closing_handoff(rec: dict, seg: dict) -> dict | None:
+    """The handoff of a work session that closed without a SessionEnd measuring it: its own AI
+    lines, as the files are on disk when the scan closes it."""
+    lines = seg_lines(rec, seg)
+    if not lines:
+        return None
+    out = measure_handoff(lines, seg["ws"])
+    out["source"] = "close"
+    return out
+
+
+def measure_handoff(lines: dict, ws: int) -> dict:
+    """al-lint findings and forbidden comments on the AI lines of `lines`
+    ({repo: {relpath: {hash: [ts, writer]}}}), as the files are on disk now."""
     import subprocess
 
-    rec = analyze(transcript)
     here = os.path.dirname(os.path.abspath(__file__))
     lint = os.path.join(here, "..", "al-lint", "al-lint.sh")
     guard = os.path.join(here, "..", "comment-guard", "comment_guard.py")
-    out = {"ws": len(rec["segments"]) - 1, "lintFindings": 0, "lintBlocker": 0, "lintMajor": 0,
+    out = {"ws": ws, "lintFindings": 0, "lintBlocker": 0, "lintMajor": 0,
            "lintMinor": 0, "commentHits": 0, "filesChecked": 0, "rules": {}}
-    for repo, files in (rec.get("lines") or {}).items():
+    for repo, files in lines.items():
         rels = [r for r in files if os.path.isfile(os.path.join(repo, r))]
         if not rels:
             continue
@@ -610,7 +657,7 @@ def handoff(transcript: str) -> dict:
         except (OSError, subprocess.SubprocessError):
             pass
     out["at"] = round(time.time())
-    return {"session": rec["session"], "handoff": out, "rec": rec}
+    return out
 
 
 def record_handoff(transcript: str) -> None:
@@ -620,7 +667,7 @@ def record_handoff(transcript: str) -> None:
         return
     old = load_ledger(h["session"])
     rec = h["rec"]
-    for k in ("emitted", "backfill", "churnSent", "mtime"):
+    for k in ("emitted", "backfill", "churnSent", "mtime", "issueNo", "issueSource"):
         if k in old:
             rec[k] = old[k]
     rec["handoff"] = h["handoff"]
@@ -680,6 +727,10 @@ def event_props(rec: dict, seg: dict, backfill: bool) -> dict:
         props["projectHash"] = ph
         props["project"] = usage.project_name(cwd)
     props.update({k: v for k, v in ident.props(rec["session"]).items() if k != "session"})
+    if rec.get("issueNo"):
+        props["issueNo"] = rec["issueNo"]
+        props["issueSource"] = rec.get("issueSource") or "session"
+    props["schema"] = str(EVENT_SCHEMA)
     try:
         here = os.path.dirname(os.path.abspath(__file__))
         with open(os.path.join(here, "..", "..", ".claude-plugin", "plugin.json"), encoding="utf-8") as fh:
@@ -719,18 +770,23 @@ def flush(now: float, send: bool = True, log=lambda _m: None) -> int:
     """Send every closed, not yet sent work session that wrote or caught AL lines."""
     sent = 0
     histories: dict = {}
+    recs = []
     for p in sorted(glob.glob(os.path.join(ledger_dir(), "*.json"))):
         try:
             with open(p, encoding="utf-8") as fh:
                 rec = json.load(fh)
         except (OSError, ValueError):
             continue
+        if isinstance(rec, dict):
+            recs.append((p, rec))
+    linked = link_issues([r for _, r in recs])
+    for p, rec in recs:
         if not rec.get("al"):
             if now - float(rec.get("mtime") or now) > 40 * 86400:
                 _remove(p)
             continue
         done = set(rec.get("emitted") or [])
-        changed = False
+        changed = rec["session"] in linked
         for seg in rec.get("segments") or []:
             if seg["ws"] in done or now - seg["end"] < SPLIT_GAP_S:
                 continue
@@ -740,6 +796,10 @@ def flush(now: float, send: bool = True, log=lambda _m: None) -> int:
                 continue
             props = event_props(rec, seg, bool(rec.get("backfill")))
             hand = rec.get("handoff") if (rec.get("handoff") or {}).get("ws") == seg["ws"] else None
+            if hand is None and send:
+                hand = closing_handoff(rec, seg)
+            if hand:
+                props["handoffAt"] = hand.get("source") or "session-end"
             if hand and hand.get("rules"):
                 top = sorted(hand["rules"].items(), key=lambda kv: -kv[1])[:8]
                 props["lintRules"] = "|".join(f"{k}~{v}" for k, v in top)
@@ -749,7 +809,7 @@ def flush(now: float, send: bool = True, log=lambda _m: None) -> int:
                 appinsights.send_event("AldcWork", props, work_measurements(seg, hand),
                                        operation_id=props["session"], log=log)
                 for c in seg["catches"]:
-                    cp = dict(props, where=c["where"], kind=c["kind"], writer=c["writer"],
+                    cp = dict(props, catchWhere=c["where"], kind=c["kind"], writer=c["writer"],
                               fixer=c["fixer"], night="true" if c["night"] else "false")
                     appinsights.send_event("AldcCatch", cp, {"latencyS": c["latencyS"], "lines": c["lines"],
                                                             "workEndedAt": round(seg["end"])},
@@ -789,6 +849,46 @@ def flush(now: float, send: bool = True, log=lambda _m: None) -> int:
     return sent
 
 
+def _repo_key(cwd: str) -> str:
+    return os.path.normcase(main_checkout(cwd)) if cwd else ""
+
+
+def link_issues(recs: list[dict]) -> set[str]:
+    """Give every AI-work record still to be sent the Issue its work belongs to, when one is
+    known: the session's own link, its conductor run's spec, the spec of its branch
+    (emit.session_issue), else the Issue another session of this PC recorded for the same repo
+    and branch (`issueSource=branch`; never on main/master/test/develop). Returns the sessions
+    whose record changed."""
+    import emit
+
+    changed: set[str] = set()
+    pending = [r for r in recs if r.get("al") and not r.get("issueNo")
+               and not set(CHURN_HORIZONS) <= set(r.get("churnSent") or [])]
+    for r in pending:
+        try:
+            no, src = emit.session_issue(str(r.get("session") or ""), str(r.get("cwd") or ""),
+                                         str(r.get("branch") or ""))
+        except Exception:
+            no, src = "", ""
+        if no:
+            r["issueNo"], r["issueSource"] = no, src
+            changed.add(r["session"])
+    by_branch: dict[tuple[str, str], str] = {}
+    for r in recs:
+        b = str(r.get("branch") or "")
+        if r.get("issueNo") and b and b not in emit.DEFAULT_BRANCHES:
+            by_branch.setdefault((_repo_key(str(r.get("cwd") or "")), b), r["issueNo"])
+    for r in pending:
+        b = str(r.get("branch") or "")
+        if r.get("issueNo") or not b or b in emit.DEFAULT_BRANCHES:
+            continue
+        no = by_branch.get((_repo_key(str(r.get("cwd") or "")), b))
+        if no:
+            r["issueNo"], r["issueSource"] = no, "branch"
+            changed.add(r["session"])
+    return changed
+
+
 def _remove(path: str) -> None:
     try:
         os.remove(path)
@@ -825,7 +925,7 @@ def scan(days: float, now: float, send: bool = True, log=lambda _m: None) -> dic
         rec["mtime"] = round(mt, 3)
         rec["emitted"] = old.get("emitted") or []
         rec["backfill"] = bool(old.get("backfill")) if old else first_run
-        for k in ("handoff", "churnSent"):
+        for k in ("handoff", "churnSent", "issueNo", "issueSource"):
             if k in old:
                 rec[k] = old[k]
         if not rec["al"]:
@@ -912,6 +1012,108 @@ def _self_test_git(tdir: str, base: float) -> list[tuple[str, bool]]:
         ("horizon cuts later changes", c1["changedAfterCommit"] == 0),
         ("handoff counts the AI's forbidden comment", hand["commentHits"] == 1 and hand["filesChecked"] == 1),
         ("handoff lint ran", "lintFindings" in hand),
+    ]
+
+
+def _self_test_queries() -> list[tuple[str, bool]]:
+    """The KQL over these events: no division by a zero AI-line count (a work session with only
+    later rewrites has mode none and aiLines 0), and catches read catchWhere."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "azure", "queries.kql"),
+                  encoding="utf-8") as fh:
+            kql = fh.read()
+    except OSError:
+        return [("queries: queries.kql readable", False)]
+    work = kql[kql.find("// W1."):kql.find("// W4.")] + kql[kql.find("// W6."):kql.find("// W6b.")]
+    ratios = [ln for ln in work.splitlines() if re.search(r"/\s*(aiLines|sum\(ai\))", ln)]
+    return [
+        ("queries: W1, W3, W6 found", "// W1." in kql and "// W3." in kql and "// W6." in kql and bool(ratios)),
+        ("queries: every per-AI-line ratio is guarded against aiLines 0",
+         all("iff(aiLines > 0" in ln for ln in ratios)),
+        ("queries: W2 reads catchWhere", "customDimensions.catchWhere" in kql),
+    ]
+
+
+def _self_test_events(tdir: str, base: float) -> list[tuple[str, bool]]:
+    """What flush() sends: catchWhere beside the identity `where`, `schema`, the Issue (the
+    session's own link, or another session's on the same repo and branch), and the handoff of a
+    work session closed without a SessionEnd."""
+    import subprocess
+
+    import appinsights
+    import ident
+
+    day = 86400.0
+    keys = ("ALDC_LEDGER_DIR", "ALDC_PROJECTS_DIR", "ALDC_LIVE_DIR", "CLAUDE_CODE_REMOTE")
+    backup = {k: os.environ.get(k) for k in keys}
+    root = os.path.join(tdir, "events")
+    os.environ.update({"ALDC_LEDGER_DIR": os.path.join(root, "ledger"),
+                       "ALDC_PROJECTS_DIR": os.path.join(root, "projects"),
+                       "ALDC_LIVE_DIR": os.path.join(root, "live")})
+    os.environ.pop("CLAUDE_CODE_REMOTE", None)
+    repo = os.path.join(root, "EvRepo")
+    os.makedirs(os.path.join(repo, "src"))
+    subprocess.run(["git", "init", "-q", "-b", "feature/fee", repo], capture_output=True)
+    proj = os.path.join(root, "projects", "C--EvRepo")
+    os.makedirs(proj)
+    al = os.path.join(repo, "src", "Fee.Codeunit.al").replace("\\", "/")
+    text = "\n".join(["codeunit 50110 Fee", "{", "    " + "/" * 2 + " explains the fee, should not be here",
+                      "    procedure Run()", "    begin", "        FeeA := 3;", "    end;", "}", ""])
+    with open(al, "w", encoding="utf-8") as fh:
+        fh.write(text)
+
+    def at(t: float) -> str:
+        return datetime.fromtimestamp(t).astimezone().isoformat()
+
+    def transcript(sid: str, rows: list[dict]) -> None:
+        with open(os.path.join(proj, f"{sid}.jsonl"), "w", encoding="utf-8") as fh:
+            for r in rows:
+                fh.write(json.dumps(dict(r, cwd=repo, gitBranch="feature/fee")) + "\n")
+
+    def write(t: float, tid: str, inp: dict, name: str = "Write") -> list[dict]:
+        return [{"type": "assistant", "timestamp": at(t),
+                 "message": {"content": [{"type": "tool_use", "id": tid, "name": name, "input": inp}]}},
+                {"type": "user", "timestamp": at(t + 1),
+                 "message": {"content": [{"type": "tool_result", "tool_use_id": tid, "content": "ok"}]}}]
+
+    s1, s2 = "44444444-4444-4444-8444-444444444444", "55555555-5555-4555-8555-555555555555"
+    rows = [{"type": "user", "timestamp": at(base), "message": {"content": "add the fee"}}]
+    rows += write(base + 60, "a1", {"file_path": al, "content": text.replace("FeeA := 3;", "FeeA := 1;")})
+    rows += [{"type": "user", "timestamp": at(base + 600), "message": {"content": "the fee is wrong, it is not 1"}}]
+    rows += write(base + 660, "a2", {"file_path": al, "old_string": "FeeA := 1;", "new_string": "FeeA := 3;"}, "Edit")
+    transcript(s1, rows)
+    other = os.path.join(repo, "src", "Other.Codeunit.al").replace("\\", "/")
+    transcript(s2, write(base + 3600, "b1", {"file_path": other, "content": "OtherValue := 42;"}))
+    ident.set_issue(s2, "4821")
+    sent: list[tuple[str, dict, dict]] = []
+    real = appinsights.send_event
+    appinsights.send_event = lambda name, props, meas, **_k: sent.append((name, dict(props), dict(meas))) or True
+    try:
+        scan(days=10_000, now=base + 8 * day, send=True)
+    finally:
+        appinsights.send_event = real
+        for k, v in backup.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    work = {p["session"]: (p, m) for n, p, m in sent if n == "AldcWork"}
+    catch = [p for n, p, _ in sent if n == "AldcCatch"]
+    churn = [p for n, p, _ in sent if n == "AldcChurn"]
+    w1, m1 = work.get(s1[:8], ({}, {}))
+    w2, _ = work.get(s2[:8], ({}, {}))
+    return [
+        ("events: catchWhere carries the catch, where keeps local",
+         len(catch) == 1 and catch[0].get("catchWhere") == "same-session" and catch[0].get("where") == "local"),
+        ("events: schema on AldcWork, AldcCatch and AldcChurn",
+         bool(churn) and all(p.get("schema") == str(EVENT_SCHEMA) for n, p, _ in sent
+                             if n in ("AldcWork", "AldcCatch", "AldcChurn"))),
+        ("events: the session's own Issue", w2.get("issueNo") == "4821" and w2.get("issueSource") == "session"),
+        ("events: an unlinked session gets the Issue of its repo and branch",
+         w1.get("issueNo") == "4821" and w1.get("issueSource") == "branch"
+         and catch and catch[0].get("issueNo") == "4821" and all(p.get("issueNo") == "4821" for p in churn)),
+        ("events: a work session closed without SessionEnd carries its handoff",
+         w1.get("handoffAt") == "close" and m1.get("filesChecked") == 1 and m1.get("commentHits") == 1),
     ]
 
 
@@ -1037,6 +1239,8 @@ def self_test() -> int:
         ("a yes after a correction keeps the catch a correction", c3.get("kind") == "correction"),
     ]
     checks += _self_test_git(tdir, base)
+    checks += _self_test_events(tdir, base + 60 * day)
+    checks += _self_test_queries()
     ok = True
     for name, passed in checks:
         print(f"  {'PASS' if passed else 'FAIL'}  {name}")

@@ -48,7 +48,13 @@ whether the fix touched the test app, the production app or both):
 
 AldcRunStart and AldcEstimate carry the stima-sviluppo model's prediction for the plan
 (modelP50Min / modelP80Min, from W and T; eta_model.json), and the live snapshot keeps it:
-eta.py and the GITCloner panel turn it into the time left.
+eta.py and the GITCloner panel turn it into the time left. AldcTask (al-developer sizing its
+task) gets the same prediction from W = objS + 2 objM + 4 objL and T = testCodeunits (one when
+only `tests` is given and it is above zero).
+
+AldcRework `reason` is lower-cased and mapped from common synonyms (`misunderstanding`,
+`refactoring`, `fix`, ...); a `stage=reason` whose value still is not in the list is sent as
+`reason=unknown reasonFallback=true` instead of a row with no reason at all.
 
 Ex-ante scope, once per run, right after AldcRunStart (counts parsed from the plan, not
 counted by the model):
@@ -136,8 +142,10 @@ EVENTS: dict[str, set[str]] = {
     "AldcAlive": {"agent", "tool"} | RUN_KEYS,
     "AldcFix": {"wave", "wp", "fixRound", "cause", "testsFailed", "failKind", "reviewCritical",
                 "reviewMajor", "reviewMinor", "area", "rootCause", "buildErrors", "diagCode"} | RUN_KEYS,
-    "AldcTask": {"kind", "objS", "objM", "objL", "objNew", "objExt", "tests", "source"},
-    "AldcRework": {"stage", "reason", "ageDays", "lines", "writer"} | RUN_KEYS,
+    "AldcTask": {"kind", "objS", "objM", "objL", "objNew", "objExt", "tests", "testCodeunits",
+                 "source"},
+    "AldcRework": {"stage", "reason", "ageDays", "lines", "writer", "aiWritten", "aiLines",
+                   "issueNo"} | RUN_KEYS,
 }
 LIVE_EVENTS = {"AldcRunStart", "AldcWave", "AldcWp", "AldcRun", "AldcLane", "AldcEstimate",
                "AldcGate", "AldcFix"}
@@ -147,13 +155,14 @@ TICK_EVENTS = LIVE_EVENTS | {"AldcAlive"}
 STRING_KEYS = {"tier", "lane", "outcome", "result", "action", "hook", "decision", "envType",
                "stage", "verdict", "req", "runId", "agent", "tool", "model", "estSource",
                "issueNo", "gate", "source", "cause", "failKind", "area", "rootCause", "diagCode",
-               "kind", "reason", "writer"}
+               "kind", "reason", "writer", "aiWritten"}
 # String keys whose value must also come from a closed set.
 ENUM_VALUES = {"estSource": {"stima-sviluppo", "manual", "none"},
                "source": {"spec", "user", "freshdesk", "history", "branch", "brief", "agent"},
                "kind": {"feature", "fix", "refactor", "layout", "translation", "test", "docs", "other"},
                "reason": {"bug", "misunderstood", "changed", "extend", "refactor", "polish", "unknown"},
                "writer": {"main", "al-developer", "al-implement-subagent", "al-conductor", "other"},
+               "aiWritten": {"true", "false", "unknown"},
                "gate": {"fixloop", "conflict", "stall", "blocked", "contradiction", "other", "autostop"},
                "cause": {"build", "tests", "review", "red", "lane", "other"},
                "failKind": {"assert", "error", "permission", "setup", "mixed", "none"},
@@ -161,6 +170,13 @@ ENUM_VALUES = {"estSource": {"stima-sviluppo", "manual", "none"},
                         "events", "tests", "hygiene", "docs", "comments", "spec", "other", "none"},
                "rootCause": {"impl-bug", "test-bug", "spec-gap", "missing-symbol", "env", "flaky",
                              "style", "other"}}
+REASON_ALIASES = {"misunderstanding": "misunderstood", "misunderstand": "misunderstood",
+                  "misread": "misunderstood", "fix": "bug", "bugfix": "bug", "defect": "bug",
+                  "error": "bug", "wrong": "bug", "change": "changed", "requirement-changed": "changed",
+                  "new-requirement": "changed", "extension": "extend", "extended": "extend",
+                  "feature": "extend", "enhancement": "extend", "refactoring": "refactor",
+                  "cleanup": "refactor", "style": "polish", "naming": "polish", "rename": "polish",
+                  "cosmetic": "polish"}
 RE_DIAG_CODE = re.compile(r"^[A-Z]{2,6}\d{2,5}$")
 RE_TOKEN = re.compile(r"^[A-Za-z0-9_.:-]{1,40}$")
 RE_NUM = re.compile(r"^-?\d+(?:\.\d+)?$")
@@ -548,6 +564,34 @@ def link_from_branch(cwd: str, session: str) -> tuple[str, bool]:
     return (issue, True) if ident.set_issue(session, issue) else ("nospec", False)
 
 
+DEFAULT_BRANCHES = {"main", "master", "test", "develop", "HEAD"}
+
+
+def session_issue(session: str, cwd: str = "", branch: str = "") -> tuple[str, str]:
+    """(issueNo, source) for a session's work, or ("", ""): the session's own link
+    (`session`), else the spec of the conductor run in its live snapshot (`run`), else the
+    in-progress spec of `branch` in `cwd` (`spec`, never for main/master/test/develop).
+    Digits only; nothing is linked or written."""
+    import ident
+
+    no = ident.issue_no(session)
+    if no:
+        return no, "session"
+    sid = ident.session_id(session)
+    snap = load_live(sid) if sid else {}
+    req = str(snap.get("req") or "")
+    for root in dict.fromkeys(x for x in (str(snap.get("cwd") or ""), cwd) if x):
+        if req and os.path.isdir(root):
+            no = (spec_facts(root, req=req) or {}).get("issue", "")
+            if ident.RE_ISSUE.match(no):
+                return no, "run"
+    if branch and branch not in DEFAULT_BRANCHES and cwd and os.path.isdir(cwd):
+        no = (spec_facts(cwd, branch=branch) or {}).get("issue", "")
+        if ident.RE_ISSUE.match(no):
+            return no, "spec"
+    return "", ""
+
+
 RE_INTEGRATION = re.compile(r"\b(integration|integrazione|httpclient|http|web ?services?|soap|odata|"
                             r"rest api|webhook)\b", re.I)
 
@@ -635,6 +679,9 @@ def build(event: str, pairs: list[str], cwd: str, session: str = "") -> tuple[di
         k, v = p.split("=", 1)
         if k not in allowed:
             continue
+        if k == "reason":
+            v = v.strip().strip("<>\"'").lower().replace("_", "-")
+            v = REASON_ALIASES.get(v, v)
         if RE_NUM.match(v) and k not in NEVER_NUMERIC:
             meas[k] = float(v)
         elif k == "diagCode":
@@ -1086,6 +1133,13 @@ def main(argv: list[str]) -> int:
             if event == "AldcEstimate" and "estP50Min" not in meas and facts.get("p50"):
                 meas["estP50Min"], meas["estP80Min"] = float(facts["p50"]), float(facts["p80"])
                 props.setdefault("estSource", facts.get("estSource", "manual"))
+        if event == "AldcRework" and props.get("stage") == "reason" and "reason" not in props:
+            props["reason"] = "unknown"
+            props["reasonFallback"] = "true"
+        if event == "AldcTask":
+            w = meas.get("objS", 0.0) + 2 * meas.get("objM", 0.0) + 4 * meas.get("objL", 0.0)
+            t = meas.get("testCodeunits", 1.0 if meas.get("tests", 0.0) > 0 else 0.0)
+            meas.update(model_minutes(w, t))
         if event == "AldcRun" and not base:
             # The model drops the flag now and then; the plan always carries the commit.
             base = plan_base(props.get("req", ""), cwd)
@@ -1217,7 +1271,7 @@ def self_test() -> int:
     ]
     checks += _self_test_duration(cwd) + _self_test_gate_wait(cwd) + _self_test_attempts(cwd) + _self_test_estimate(cwd)
     checks += _self_test_numstat() + _self_test_privacy(cwd) + _self_test_issue(cwd)
-    checks += _self_test_model_and_fix(cwd)
+    checks += _self_test_model_and_fix(cwd) + _self_test_task_and_rework(cwd)
     ok = True
     for name, passed in checks:
         print(f"  {'PASS' if passed else 'FAIL'}  {name}")
@@ -1624,6 +1678,74 @@ def _self_test_spec(base: str) -> list[tuple[str, bool]]:
         ("spec: an estimate source outside the enum is dropped", odd.get("p50") == "30" and "estSource" not in odd),
         ("spec: another branch has no spec", other is None),
         ("spec: only the header is read, never the body", by_req.get("issue") != "999"),
+    ] + _self_test_session_issue(proj, base)
+
+
+def _self_test_session_issue(proj: str, base: str) -> list[tuple[str, bool]]:
+    """session_issue(): the session's link, else its run's spec, else its branch's spec."""
+    import ident
+
+    own = "sess-issue-own-0001"
+    ident.set_issue(own, "4821")
+    run = "sess-issue-run-0002"
+    save_live(run, {"req": "0042-ddt", "runId": "0123456789", "cwd": proj})
+    return [
+        ("session issue: the session's own link first", session_issue(own, proj, "feature/0042-ddt") == ("4821", "session")),
+        ("session issue: the live run's spec by req", session_issue(run, base) == ("77", "run")),
+        ("session issue: the branch's spec", session_issue("sess-issue-none-0003", proj, "feature/0042-ddt") == ("77", "spec")),
+        ("session issue: never from a default branch", session_issue("sess-issue-none-0003", proj, "main") == ("", "")),
+        ("session issue: nothing known", session_issue("sess-issue-none-0003", proj, "feature/other") == ("", "")),
+    ]
+
+
+def _self_test_task_and_rework(cwd: str) -> list[tuple[str, bool]]:
+    """AldcTask carries the stima model's P50/P80; AldcRework reasons are normalized."""
+    import contextlib
+    import io as _io
+    import tempfile
+
+    keys = ("CLAUDE_PLUGIN_DATA", "ALDC_METRICS_APPINSIGHTS_DISABLE", "ALDC_LIVE_DIR")
+    backup = {k: os.environ.get(k) for k in keys}
+    base = tempfile.mkdtemp(prefix="aldc-task-")
+    try:
+        os.environ.update({"CLAUDE_PLUGIN_DATA": base, "ALDC_METRICS_APPINSIGHTS_DISABLE": "1",
+                           "ALDC_LIVE_DIR": os.path.join(base, "live")})
+
+        def last(args: list[str]) -> dict:
+            with contextlib.redirect_stdout(_io.StringIO()):
+                main(args)
+            with open(os.path.join(base, "metrics", "aldc-metrics.jsonl"), encoding="utf-8") as fh:
+                return json.loads([x for x in fh if x.strip()][-1])
+        task = last(["AldcTask", "kind=feature", "objS=2", "objM=1", "objL=1", "tests=6",
+                     "testCodeunits=2", "source=agent"])
+        bare = last(["AldcTask", "kind=fix", "objS=1", "source=agent"])
+        want = model_minutes(8, 2)
+        syn = last(["AldcRework", "stage=reason", "reason=Misunderstanding", "ageDays=9", "lines=3",
+                    "writer=main", "aiWritten=true", "aiLines=2", "issueNo=4821"])
+        junk = last(["AldcRework", "stage=reason", "reason=the-spec-said-otherwise", "ageDays=9"])
+        det = last(["AldcRework", "stage=detected", "ageDays=9", "aiWritten=maybe"])
+    finally:
+        for k, v in backup.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    tm = task["measurements"]
+    return [
+        ("task: stima model P50/P80 from W and test codeunits",
+         tm.get("modelP50Min") == want["modelP50Min"] and tm.get("modelP80Min") == want["modelP80Min"]
+         and tm.get("modelW") == 8.0 and tm.get("modelT") == 2.0),
+        ("task: no tests -> T = 0", bare["measurements"].get("modelT") == 0.0
+         and bare["measurements"].get("modelP50Min") == model_minutes(1, 0)["modelP50Min"]),
+        ("task: carries the schema", task["props"].get("schema") == str(SCHEMA)),
+        ("rework: a synonym becomes its reason", syn["props"].get("reason") == "misunderstood"
+         and "reasonFallback" not in syn["props"]),
+        ("rework: aiWritten, aiLines and issueNo kept", syn["props"].get("aiWritten") == "true"
+         and syn["measurements"].get("aiLines") == 2.0 and syn["props"].get("issueNo") == "4821"),
+        ("rework: an unknown reason is sent as unknown, flagged",
+         junk["props"].get("reason") == "unknown" and junk["props"].get("reasonFallback") == "true"),
+        ("rework: detected rows get no reason, aiWritten outside the enum dropped",
+         "reason" not in det["props"] and "aiWritten" not in det["props"]),
     ]
 
 

@@ -1,4 +1,25 @@
 # ALDC Core Changelog
+## [10.17.0] - 2026-12-11
+
+### Fixed
+
+- **AldcCatch kept the catch, lost the machine**: its `where` (same-session / later-session) overwrote the identity `where` (local / cloud) on every catch. Now `catchWhere`; W2 reads older rows from `where`.
+- **Work-ledger events carry `schema`** (`4`) on AldcWork, AldcCatch and AldcChurn.
+- **Issue on ledger and rework events**: AldcWork, AldcCatch and AldcChurn carry `issueNo` + `issueSource` from the session's link, its conductor run's spec, its branch's spec, or another session on the same repo and branch; AldcRework carries the current session's Issue.
+- **W1 no longer returns Infinity/NaN** for a mode with no AI lines (mode `none`); W3 and W6 guard the same division.
+- **Rework reasons no longer vanish**: a reason outside the list (`misunderstanding`, `Bug`, …) was dropped and the row arrived empty. Synonyms are mapped, anything else is `unknown` with `reasonFallback=true`; the detection starts after the hook has asked.
+
+### Added
+
+- **AldcRework `aiWritten`** (`true` · `false` · `unknown`, plus `aiLines`) from the work ledger's hashes of AI-written lines.
+- **Handoff on every closed work session**: measured by `ledger.py` when it closes without a SessionEnd (`handoffAt=close`).
+- **AldcTask estimate**: `modelP50Min` / `modelP80Min` from the stima-sviluppo model (`eta_model.json`), and `testCodeunits`.
+- **Closing step** in `al-developer` and `al-conductor`: uncommitted AL files are listed and the user is asked once to commit, open a PR or discard.
+
+### Changed
+
+- **Only corrections are a quality signal**: W1, W2, W3, T1 and the README show `correctionsPer100`; follow-up requests and later edits are labelled not quality.
+
 ## [4.2.0] - 2026-06-12
 
 ### Fixed

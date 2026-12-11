@@ -548,37 +548,56 @@ customEvents
           by week = startofweek(timestamp), version = tostring(customDimensions.pluginVersion)
 | order by week desc;
 
-// W1. work_quality_by_mode — how much of what the AI wrote the user sent back, and how soon,
+// W1. work_quality_by_mode — how much of what the AI wrote the user had to correct, and how soon,
 // per way of working (bc-dev 10.12+, AldcWork: one row per closed work session, ledger.py).
 // mode = conductor (implementers wrote lines) · al-developer (the al-developer subagent did) ·
-// main (the main thread did). A work session ends at a gap of more than 24 hours, so an
-// overnight resume is still the same session. catchesSame = a human prompt followed by a rewrite
-// of AI lines from earlier in the same work session; catchesLater = AI lines rewritten in a later
-// work session or another session on that PC. Per 100 AI lines so big and small sessions compare.
+// main (the main thread did) · none (no AI lines in that work session, only later rewrites of
+// older ones). A work session ends at a gap of more than 24 hours, so an overnight resume is
+// still the same session.
+// Quality signal: correctionsPer100 only — same-session catches after a prompt that said
+// something was wrong (catchesCorrection). NOT quality: followUpsPer100 (a new request after the
+// AI wrote the lines: the user asked for more, nothing was wrong) and laterRewritesPer100 (AI
+// lines rewritten in a later work session, kind edit: no prompt to say why). Per 100 AI lines so
+// big and small sessions compare; a mode with no AI lines gets null, never Infinity or NaN.
 customEvents
 | where name == "AldcWork" and timestamp > ago(120d)
 | where tostring(customDimensions.exclude) != "true"
 | extend mode = tostring(customDimensions.mode), ai = todouble(customMeasurements.aiLines),
+         corr = todouble(customMeasurements.catchesCorrection),
          same = todouble(customMeasurements.catchesSame), later = todouble(customMeasurements.catchesLater),
          lines = todouble(customMeasurements.catchLines), self = todouble(customMeasurements.selfFixLines),
          activeMin = todouble(customMeasurements.activeS) / 60, lat = todouble(customMeasurements.catchLatencyP50S) / 60
 | summarize workSessions = count(), people = dcount(tostring(customDimensions.userHash)),
-            aiLines = sum(ai), sessionsWithCatch = countif(same + later > 0),
-            catchesSamePer100 = round(100 * sum(same) / sum(ai), 2), catchesLaterPer100 = round(100 * sum(later) / sum(ai), 2),
-            caughtLinesPct = round(100 * sum(lines) / sum(ai), 1), selfFixLinesPct = round(100 * sum(self) / sum(ai), 1),
+            aiLines = sum(ai), corrections = sum(corr), followUps = sum(same) - sum(corr), laterRewrites = sum(later),
+            sessionsWithCorrection = countif(corr > 0), caught = sum(lines), selfFix = sum(self),
             medianActiveMin = round(percentile(activeMin, 50), 0), medianCatchLatencyMin = round(percentile(lat, 50), 0)
           by mode
+| extend correctionsPer100 = iff(aiLines > 0, round(100 * corrections / aiLines, 2), real(null)),
+         followUpsPer100_notQuality = iff(aiLines > 0, round(100 * followUps / aiLines, 2), real(null)),
+         laterRewritesPer100_notQuality = iff(aiLines > 0, round(100 * laterRewrites / aiLines, 2), real(null)),
+         caughtLinesPct = iff(aiLines > 0, round(100 * caught / aiLines, 1), real(null)),
+         selfFixLinesPct = iff(aiLines > 0, round(100 * selfFix / aiLines, 1), real(null))
+| project mode, workSessions, people, aiLines, correctionsPer100, sessionsWithCorrection,
+          followUpsPer100_notQuality, laterRewritesPer100_notQuality, caughtLinesPct, selfFixLinesPct,
+          medianActiveMin, medianCatchLatencyMin
 | order by workSessions desc;
 
-// W2. catch_latency — how long after the AI wrote a line the user caught it (AldcCatch, one row
-// per catch). bucket: same work session (within minutes, within the hour, same day, after a night)
-// or a later one (days). writer = who wrote the line, fixer = who rewrote it. kind = what the
-// prompt looked like on the PC (correction · request); later-session catches have kind edit.
+// W2. catch_latency — how long after the AI wrote a line it was rewritten (AldcCatch, one row
+// per catch). Only kind = correction is a quality signal (the user said something was wrong);
+// request (a follow-up request: nothing was wrong) and edit (a later-session rewrite, no prompt)
+// are not, and are labelled so. bucket: same work session (within minutes, within the hour,
+// same day, after a night) or a later one (days). writer = who wrote the line, fixer = who
+// rewrote it. The catch's own place is catchWhere (bc-dev 10.17+); before 10.17 it overwrote the
+// identity dimension `where`, so older rows read it from there.
 customEvents
 | where name == "AldcCatch" and timestamp > ago(120d)
 | where tostring(customDimensions.exclude) != "true"
-| extend place = tostring(customDimensions["where"]), night = tostring(customDimensions.night) == "true",
-         latMin = todouble(customMeasurements.latencyS) / 60, lines = todouble(customMeasurements.lines)
+| extend place = coalesce(tostring(customDimensions.catchWhere),
+                          iff(tostring(customDimensions["where"]) in ("same-session", "later-session"), tostring(customDimensions["where"]), "")),
+         night = tostring(customDimensions.night) == "true",
+         latMin = todouble(customMeasurements.latencyS) / 60, lines = todouble(customMeasurements.lines),
+         promptKind = tostring(customDimensions["kind"])
+| extend signal = iff(promptKind == "correction", "quality: correction", strcat("not quality: ", promptKind))
 | extend bucket = case(place == "later-session" and latMin < 7 * 1440, "later: within a week",
                        place == "later-session" and latMin < 30 * 1440, "later: 1-4 weeks",
                        place == "later-session", "later: over a month",
@@ -586,22 +605,25 @@ customEvents
                        latMin < 10, "same session: under 10 min",
                        latMin < 60, "same session: 10-60 min", "same session: same day")
 | summarize catches = count(), lines = sum(lines), medianLatMin = round(percentile(latMin, 50), 0)
-          by mode = tostring(customDimensions.mode), bucket, writer = tostring(customDimensions.writer),
-             promptKind = tostring(customDimensions["kind"])
-| order by mode asc, catches desc;
+          by signal, mode = tostring(customDimensions.mode), bucket, writer = tostring(customDimensions.writer)
+| order by signal asc, mode asc, catches desc;
 
-// W3. catches_by_person — who catches what the AI wrote, and how soon (same session only; a
-// later-session catch is often someone else). Per 100 AI lines of that person's sessions.
+// W3. corrections_by_person — who corrects what the AI wrote, and how soon (same session only;
+// a later-session rewrite is often someone else). correctionsPer100 is the quality signal (catches
+// after a correction prompt, per 100 AI lines of that person's sessions); followUps are new
+// requests after the AI wrote the lines, not quality.
 customEvents
 | where name == "AldcWork" and timestamp > ago(120d)
 | where tostring(customDimensions.exclude) != "true"
 | extend who = coalesce(tostring(customDimensions.user), tostring(customDimensions.userHash))
 | summarize workSessions = count(), aiLines = sum(todouble(customMeasurements.aiLines)),
-            catches = sum(todouble(customMeasurements.catchesSame)),
-            corrections = sum(todouble(customMeasurements.corrections)),
+            corrections = sum(todouble(customMeasurements.catchesCorrection)),
+            followUps = sum(todouble(customMeasurements.catchesSame)) - sum(todouble(customMeasurements.catchesCorrection)),
+            correctionPrompts = sum(todouble(customMeasurements.corrections)),
             medianCatchLatencyMin = round(percentile(todouble(customMeasurements.catchLatencyP50S) / 60, 50), 0)
           by who, mode = tostring(customDimensions.mode)
-| extend catchesPer100 = round(100 * catches / aiLines, 2)
+| extend correctionsPer100 = iff(aiLines > 0, round(100 * corrections / aiLines, 2), real(null)),
+         followUpsPer100_notQuality = iff(aiLines > 0, round(100 * followUps / aiLines, 2), real(null))
 | order by workSessions desc;
 
 // W4. churn_by_mode — what git did with the AI's lines, 7, 30 and 90 days after the session
@@ -635,33 +657,46 @@ customEvents
 
 // W5. rework_reasons — when old code (committed over 3 days earlier, git blame) is changed, why
 // (AldcRework, rework.py hook): detected = the hook saw it, reason = the agent recorded why.
-// misunderstood is the "it did what we said, we meant something else" case.
+// misunderstood is the "it did what we said, we meant something else" case. From bc-dev 10.17:
+// aiWritten (true · false · unknown) says whether the reworked lines were AI code per the work
+// ledger of that PC, and a reason outside the list is sent as unknown with reasonFallback = true
+// (before 10.17 it was dropped and the row had no reason at all: noReason).
 customEvents
 | where name == "AldcRework" and timestamp > ago(180d)
 | where tostring(customDimensions.exclude) != "true"
 | extend stage = tostring(customDimensions.stage), reason = tostring(customDimensions.reason),
-         age = todouble(customMeasurements.ageDays)
+         age = todouble(customMeasurements.ageDays),
+         aiWritten = coalesce(tostring(customDimensions.aiWritten), "before 10.17")
 | extend ageBucket = case(age <= 7, "3-7 days", age <= 30, "1-4 weeks", age <= 90, "1-3 months", "over 3 months")
 | summarize detected = countif(stage == "detected"), withReason = countif(stage == "reason"),
+            noReason = countif(stage == "reason" and isempty(reason)),
+            fallback = countif(tostring(customDimensions.reasonFallback) == "true"),
             bug = countif(reason == "bug"), misunderstood = countif(reason == "misunderstood"),
             changed = countif(reason == "changed"), extend_ = countif(reason == "extend"),
-            refactor = countif(reason == "refactor"), polish = countif(reason == "polish")
-          by writer = tostring(customDimensions.writer), ageBucket
-| order by writer asc, ageBucket asc;
+            refactor = countif(reason == "refactor"), polish = countif(reason == "polish"),
+            unknown = countif(reason == "unknown")
+          by writer = tostring(customDimensions.writer), aiWritten, ageBucket
+| order by writer asc, aiWritten asc, ageBucket asc;
 
-// W6. handoff_quality — what the session left behind, on the AI's own lines only (AldcWork of the
-// work session that ended with SessionEnd): al-lint findings and forbidden comments per 100 AI
-// lines, share of AI lines in test files, and the BCQuality rules hit most.
+// W6. handoff_quality — what the session left behind, on the AI's own lines only (AldcWork):
+// al-lint findings and forbidden comments per 100 AI lines, share of AI lines in test files.
+// handoffAt = session-end (measured by the SessionEnd hook) · close (bc-dev 10.17+: measured by
+// ledger.py when the work session closed without one, on that work session's own AI lines).
 let w = customEvents
 | where name == "AldcWork" and timestamp > ago(120d) and isnotnull(customMeasurements.lintFindings)
 | where tostring(customDimensions.exclude) != "true";
 w
 | summarize workSessions = count(), aiLines = sum(todouble(customMeasurements.aiLines)),
-            lintPer100 = round(100 * sum(todouble(customMeasurements.lintFindings)) / sum(todouble(customMeasurements.aiLines)), 2),
-            majorPer100 = round(100 * sum(todouble(customMeasurements.lintMajor) + todouble(customMeasurements.lintBlocker)) / sum(todouble(customMeasurements.aiLines)), 2),
-            commentsPer100 = round(100 * sum(todouble(customMeasurements.commentHits)) / sum(todouble(customMeasurements.aiLines)), 2),
-            testLinePct = round(100 * sum(todouble(customMeasurements.aiTestLines)) / sum(todouble(customMeasurements.aiLines)), 1)
-          by mode = tostring(customDimensions.mode)
+            lint = sum(todouble(customMeasurements.lintFindings)),
+            major = sum(todouble(customMeasurements.lintMajor) + todouble(customMeasurements.lintBlocker)),
+            comments = sum(todouble(customMeasurements.commentHits)), testLines = sum(todouble(customMeasurements.aiTestLines))
+          by mode = tostring(customDimensions.mode),
+             handoffAt = coalesce(tostring(customDimensions.handoffAt), "session-end")
+| extend lintPer100 = iff(aiLines > 0, round(100 * lint / aiLines, 2), real(null)),
+         majorPer100 = iff(aiLines > 0, round(100 * major / aiLines, 2), real(null)),
+         commentsPer100 = iff(aiLines > 0, round(100 * comments / aiLines, 2), real(null)),
+         testLinePct = iff(aiLines > 0, round(100 * testLines / aiLines, 1), real(null))
+| project mode, handoffAt, workSessions, aiLines, lintPer100, majorPer100, commentsPer100, testLinePct
 | order by workSessions desc;
 
 // W6b. handoff_rules — the BCQuality rules the AI breaks most at handoff, per mode.
@@ -681,13 +716,15 @@ let tasks = customEvents
 | summarize arg_max(timestamp, customDimensions, customMeasurements) by session = tostring(customDimensions.session)
 | extend taskKind = tostring(customDimensions["kind"]), W = todouble(customMeasurements.objS) + 2 * todouble(customMeasurements.objM) + 4 * todouble(customMeasurements.objL),
          T = todouble(customMeasurements.tests), objNew = todouble(customMeasurements.objNew), objExt = todouble(customMeasurements.objExt),
+         modelP50Min = todouble(customMeasurements.modelP50Min), modelP80Min = todouble(customMeasurements.modelP80Min),
          issueNo = tostring(customDimensions.issueNo), who = tostring(customDimensions.userHash);
 let work = customEvents
 | where name == "AldcWork" and timestamp > ago(180d) and tostring(customDimensions.exclude) != "true"
 | summarize activeMin = sum(todouble(customMeasurements.activeS)) / 60, wallH = sum(todouble(customMeasurements.wallS)) / 3600,
-            aiLines = sum(todouble(customMeasurements.aiLines)), catches = sum(todouble(customMeasurements.catchesSame)),
+            aiLines = sum(todouble(customMeasurements.aiLines)), corrections = sum(todouble(customMeasurements.catchesCorrection)),
             workSessions = count() by session = tostring(customDimensions.session);
 tasks
 | join kind=inner work on session
-| project session, who, issueNo, taskKind, W, T, objNew, objExt, activeMin = round(activeMin, 1), wallH = round(wallH, 1), aiLines, catches, workSessions
+| project session, who, issueNo, taskKind, W, T, objNew, objExt, modelP50Min, modelP80Min,
+          activeMin = round(activeMin, 1), wallH = round(wallH, 1), aiLines, corrections, workSessions
 | order by taskKind asc, W asc;
