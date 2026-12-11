@@ -141,7 +141,7 @@ function signoff(dir, req, steps = []) {
 // ── Prompts (host-neutral: the agent's own contract does the rest) ────────────────────
 const P = {
   researcher: (req, dir) => `Research for requirement ${req}. Read the approved spec ${path.join(dir, `${req}.spec.md`)}${fs.existsSync(path.join(dir, `${req}.architecture.md`)) ? ' and its architecture' : ''}. Return structured findings (AL objects, dependencies, event architecture with its Standard Flow, test project structure), not a plan.`,
-  cutter: (req) => `Run the ALDC tickets workflow for requirement ${req} (the ALDC tickets skill; on Claude Code: /aldc:tickets ${req}) in pre-approved mode: write tickets/criteria.md and the tickets, and loop on tickets.js validate until it passes. Record the approved-cut gate in decisions.md. Do not build anything.`,
+  cutter: (req) => `Run the ALDC tickets workflow for requirement ${req} (the ALDC tickets skill; on Claude Code: /aldc:tickets ${req}) in pre-approved mode: write tickets/criteria.md and the tickets, and loop on tickets.js validate until it passes. Record the approved-cut gate in decisions.md. Then stop: the runner builds each ticket after you, in its own worktree. Do not implement a ticket, do not start the Conductor (/aldc:conduct), another workflow or an agent that writes code, do not change a file outside the plan folder, do not write a result or a final report, and leave every ticket's status as ready.`,
   implementer: (req, dir, ticket, refusal = null) => [
     `You build one ticket of requirement ${req}, in pre-approved mode. You run in a git worktree, in parallel with other tickets.`,
     `Use only the ticket's object_ids, do not edit its shared_files (list the entries you need under "### Shared File Entries"), and do not run git.`,
@@ -161,9 +161,12 @@ const P = {
   fix: (req, what) => `Integration step of requirement ${req} on its branch, in pre-approved mode. Fix this and change nothing else:\n\n${what}`,
   // 6.0.7: only say that a certified review follows when one is configured. Told so on a host with none,
   // a reviewer marked 15 BCQuality articles "covered by the certified review" that never ran (cronus-042).
-  reviewer: (req, dir, files, criteria, certified = true) => [
+  reviewer: (req, dir, files, criteria, certified = true, evidence = '') => [
     `final`, `Final review of requirement ${req}, scope phase, spec axis. ${certified ? 'The certified BCQuality review runs after you.' : 'No certified BCQuality review runs after you in this run: give every selected BCQuality article its own disposition from the changed code, and mark none as covered by a later review.'}`,
     `Changed files:`, ...files.map((f) => `- ${f}`), '', `Criteria to check (tickets/criteria.md):`, criteria || '(missing)',
+    // 6.0.8: a reviewer has no shell, so what only a shell shows is handed over (cronus-042, second run:
+    // "unchanged" and "compiles" stayed not-evaluated for want of a diff and of build evidence).
+    ...(evidence ? ['', evidence] : []),
     '', `Plan files: ${dir}. Return the Review-Report JSON block.`,
   ].join('\n'),
   validator: (req, dir, request) => [
@@ -274,6 +277,34 @@ async function runFactory(opts) {
     return false;
   }
   const result = (t, body) => fs.writeFileSync(t.file.replace(/\.md$/i, '.result.md'), body);
+  /** Files that ship and are changed in the main checkout now. */
+  const shipping = () => new Set(I.changedFiles(project).map((f) => f.file));
+  /**
+   * 6.0.8: a role that does not build is held to that. What it changed in files that ship since
+   * `before` is set aside in one git stash, and the log says so. For the cutter, a ticket it marked
+   * built goes back to ready and the results and final report it wrote are removed: in cronus-042 a
+   * cutter built both tickets in the main checkout, and the run reviewed that as if the crew had.
+   */
+  function contain(role, before, plansBefore = null) {
+    const stray = [...shipping()].filter((f) => !before.has(f));
+    let aside = { status: 'clean' };
+    if (stray.length) {
+      try { aside = I.setAside(project, stray, `aldc factory ${req}: what the ${role} changed outside its job`); }
+      catch (e) { throw new Blocked(`the ${role} changed project files (${stray.slice(0, 6).join(', ')}) and they could not be set aside: ${e.message}`); }
+    }
+    const reset = []; const removed = [];
+    if (plansBefore) {
+      for (const t of T.loadTickets(project, req) || []) if (t.data.status && t.data.status !== 'ready') { setStatus(t.data.id, 'ready'); reset.push(t.data.id); }
+      for (const f of planOutputs()) if (!plansBefore.has(f)) { fs.rmSync(f, { force: true }); removed.push(path.relative(dir, f).split(path.sep).join('/')); }
+    }
+    if (stray.length || reset.length || removed.length) note('overreach', { role, files: stray, stash: aside.ref || null, ...(plansBefore ? { tickets: reset, removed } : {}) });
+  }
+  /** What only the runner and its later roles write: ticket results, integration records, the final report. */
+  function planOutputs() {
+    const td = path.join(dir, 'tickets');
+    const inTickets = fs.existsSync(td) ? fs.readdirSync(td).filter((n) => /\.(result\.md|integration\.json|shared\.json)$/i.test(n)).map((n) => path.join(td, n)) : [];
+    return [...inTickets, path.join(dir, `${req}-complete.md`)].filter((f) => fs.existsSync(f));
+  }
   /** Objects inside the ticket's ID ranges that tracked AL files of the checkout already declare. */
   function onBranch(t) {
     const ranges = T.parseRanges(t.data.object_ids).filter(Boolean);
@@ -343,7 +374,9 @@ async function runFactory(opts) {
     // 2. The cut, validated by tickets.js, not by the model.
     for (let i = 0; !T.validate(project, req).ok; i++) {
       if (i > caps.retries) throw new Blocked(`the cut does not validate: ${T.validate(project, req).problems.slice(0, 5).join('; ')}`);
+      const before = shipping(); const plansBefore = new Set(planOutputs());
       await step('cutter', { prompt: P.cutter(req), attempt: i + 1 });
+      contain('cutter', before, plansBefore);
     }
     // 3. Integration branch; a resumed run drops what a dead one left half done.
     const prep = I.prepare(project, req);
@@ -437,13 +470,23 @@ async function runFactory(opts) {
     const finalFile = path.join(dir, `${req}-review-final.json`);
     const base = JSON.parse(read(path.join(dir, 'integration.json')) || '{}').baseCommit;
     const changed = () => (spawnSync('git', ['diff', '--name-only', `${base}..HEAD`], { cwd: project, encoding: 'utf8' }).stdout || '').split(/\r?\n/).filter(Boolean);
+    /** What the reviewer cannot get without a shell: the diff against the base and what the runner built. */
+    const reviewEvidence = (from) => {
+      const diff = spawnSync('git', ['diff', '--no-color', `${from}..HEAD`], { cwd: project, encoding: 'utf8', maxBuffer: 64 << 20 }).stdout || '';
+      const last = (kind) => run.steps.filter((x) => x.kind === kind).at(-1);
+      const said = (kind) => { const x = last(kind); return !x ? 'not-run' : x.result === 'not-run' ? `not-run (${x.reason})` : x.result; };
+      const cut = diff.length > 60000;
+      return [`Evidence from the runner (you have no shell): build ${said('verify')}; tests ${said('test')}. Treat not-run as not-run.`,
+        `Diff against the base ${String(from).slice(0, 12)}${cut ? ' (first 60000 characters; read the files for the rest)' : ''}:`, '', diff.slice(0, 60000) || '(empty)'].join('\n');
+    };
     for (let i = 0; i < 2; i++) {
-      const res = await step('spec-reviewer', { prompt: P.reviewer(req, dir, changed(), read(path.join(dir, 'tickets', 'criteria.md')), !!commands.certified), attempt: i + 1 });
+      const res = await step('spec-reviewer', { prompt: P.reviewer(req, dir, changed(), read(path.join(dir, 'tickets', 'criteria.md')), !!commands.certified, reviewEvidence(base)), attempt: i + 1 });
       const report = reviewReport(res.text);
       if (!report) throw new Blocked('the final review returned no Review-Report JSON');
       fs.writeFileSync(finalFile, JSON.stringify(report, null, 2) + '\n');
       const g = gating(report);
-      note('review', { axis: 'spec', verdict: (report.review || report['Review-Report']?.review || {}).verdict || null, gating: g.length });
+      // 6.0.8: the log names what gated; the report file is overwritten by the next attempt.
+      note('review', { axis: 'spec', verdict: (report.review || report['Review-Report']?.review || {}).verdict || null, gating: g.length, ...(g.length ? { findings: g.map((f) => ({ id: f.id || null, severity: f.severity || null, message: clip(f.message || f.title || '', 300) })) } : {}) });
       if (!g.length) break;
       if (i === 1) throw new Blocked(`the final review still has ${g.length} gating finding(s) after one correction`);
       await step('integrator', { prompt: P.fix(req, g.map((f) => `- ${f.message || f.title} (${f.location?.file || ''}:${f.location?.line || ''})`).join('\n')) });
@@ -493,7 +536,7 @@ async function runFactory(opts) {
     // 5e. Human sign-off (6.0.4): S3 risk domains with no test run, recorded before the report.
     run.signoff = signoff(dir, req, run.steps); save();
     // 6. Final report, written by a role from the files.
-    if (!fs.existsSync(path.join(dir, `${req}-complete.md`))) await step('reporter', { prompt: P.reporter(req, dir, run.signoff) });
+    if (!fs.existsSync(path.join(dir, `${req}-complete.md`))) { const before = shipping(); await step('reporter', { prompt: P.reporter(req, dir, run.signoff) }); contain('reporter', before); }
     if (!fs.existsSync(path.join(dir, `${req}-complete.md`))) throw new Blocked('the reporter wrote no final report');
     run.outcome = 'finished'; save();
     await retro();
