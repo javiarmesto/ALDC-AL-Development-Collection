@@ -194,6 +194,17 @@ test('trace: a requirement point with no criterion stops the cut; one named only
   assert.deepStrictEqual(c.derived, ['AC-03']);
 });
 
+test('6.0.7 trace: review criteria given as a list of { id, status } are read, not left as "not evaluated"', () => {
+  assert.deepStrictEqual(trace.reviewCriteria([{ id: 'ac-01', status: 'met' }, { id: 'AC-02', status: 'unmet' }, { id: 'AC-03', status: 'not-evaluated' }]), { met: ['AC-01'], unmet: ['AC-02'] });
+  assert.deepStrictEqual(trace.reviewCriteria({ met: ['AC-01'], unmet: [{ path: 'AC-02', findings: ['x'] }] }), { met: ['AC-01'], unmet: ['AC-02'] });
+  assert.strictEqual(trace.reviewCriteria(undefined), null);
+  const p = goodCut();
+  const plans = path.join(p.root, '.claude', 'plans', 'demo');
+  fs.writeFileSync(path.join(plans, 'demo.spec.md'), POINTS([['REQ-01', 'a', 's', 'AC-01'], ['REQ-02', 'b', 's', 'AC-02'], ['REQ-03', 'c', 's', 'AC-03']]));
+  fs.writeFileSync(path.join(plans, 'demo-review-final.json'), JSON.stringify({ review: { verdict: 'NEEDS_REVISION', criteria: [{ id: 'AC-01', status: 'met', evidence: 'x' }, { id: 'AC-02', status: 'unmet', evidence: 'y' }, { id: 'AC-03', status: 'not-evaluated', evidence: 'z' }] } }));
+  assert.deepStrictEqual(trace.matrix(p.root, 'demo').rows.map((r) => r.verdict), ['met by review only', 'unmet', 'not evaluated']);
+});
+
 test('trace: the matrix gives one verdict per point from the review and the test evidence', () => {
   const p = goodCut();
   const plans = path.join(p.root, '.claude', 'plans', 'demo');

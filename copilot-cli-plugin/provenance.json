@@ -110,14 +110,14 @@
     "tools/context-doctor/README.md": "1bb4fe5d33b20ba50e9c06461697e41709d31361077787773a84740aabe7b264",
     "tools/context-doctor/aldc_context_doctor.py": "e70231f21552d9c6a531f1930828ef1a940ef5179c53976d7949b31e34376cf9",
     "tools/factory/crew.json": "2599acfb17aa971394ed820729451840c5cc164cab55cbd3aec70a4f9bf2ffc3",
-    "tools/factory/factory.js": "2a248d31564c932a232ca394ae14a33dddd404817a58080e8556b4c8305988d3",
+    "tools/factory/factory.js": "0b6395dbb8f0a445c60f9dd8807dc6aa948a108dd6958048a35c5f078fc51274",
     "tools/factory/hosts/claude.js": "369f6b22b7139aae9053d9b67fa97506e09e9d8bd2e781a63baccf23563fd7cf",
-    "tools/factory/hosts/copilot.js": "4764a33b79b8dff9f473e2898a56664f5ba26fa37f612eb66afdbeb5d03e63ec",
+    "tools/factory/hosts/copilot.js": "95235105a9ed84a662bdc288883858dc3d5de992fb92d6fc9c2c864579c7fe3b",
     "tools/factory/hosts/fake.js": "95f8b04bdc21c2820b0cdbcdae2023a2bff474b4a84f749c6bde131028002764",
     "tools/tickets/integrate.js": "96e9d2c3ea9c861bc1ef0c62011a09e4e50ee6fef39f5db0d92301697d844d81",
     "tools/tickets/lib.js": "a1772a6f796c397565ccb755d204a3298a91c676b98382ab159ca7fd355cae95",
     "tools/tickets/tickets.js": "391ffebb5c02575c52891af6eaa5ceebad1ccef424259442c7d3c2c5a6f652b8",
-    "tools/tickets/trace.js": "490a1c767b1cfb959d9f72eae5a44ababbbbafc63b8c0b783c6f129f9d526976"
+    "tools/tickets/trace.js": "3c80ed3cf672139efc595ea6ec64b8e613f3707f0e7939b51a7ff32b806c42a7"
   },
   "outputs": {
     "README.md": "6f9b0b234b1ffa3c24d3c7c2a952f5efd72b60aefc143582a79551115f5dc063",
@@ -226,13 +226,13 @@
     "tools/context-doctor/README.md": "1bb4fe5d33b20ba50e9c06461697e41709d31361077787773a84740aabe7b264",
     "tools/context-doctor/aldc_context_doctor.py": "e70231f21552d9c6a531f1930828ef1a940ef5179c53976d7949b31e34376cf9",
     "tools/factory/crew.json": "2599acfb17aa971394ed820729451840c5cc164cab55cbd3aec70a4f9bf2ffc3",
-    "tools/factory/factory.js": "2a248d31564c932a232ca394ae14a33dddd404817a58080e8556b4c8305988d3",
+    "tools/factory/factory.js": "0b6395dbb8f0a445c60f9dd8807dc6aa948a108dd6958048a35c5f078fc51274",
     "tools/factory/hosts/claude.js": "369f6b22b7139aae9053d9b67fa97506e09e9d8bd2e781a63baccf23563fd7cf",
-    "tools/factory/hosts/copilot.js": "4764a33b79b8dff9f473e2898a56664f5ba26fa37f612eb66afdbeb5d03e63ec",
+    "tools/factory/hosts/copilot.js": "95235105a9ed84a662bdc288883858dc3d5de992fb92d6fc9c2c864579c7fe3b",
     "tools/factory/hosts/fake.js": "95f8b04bdc21c2820b0cdbcdae2023a2bff474b4a84f749c6bde131028002764",
     "tools/tickets/integrate.js": "96e9d2c3ea9c861bc1ef0c62011a09e4e50ee6fef39f5db0d92301697d844d81",
     "tools/tickets/lib.js": "a1772a6f796c397565ccb755d204a3298a91c676b98382ab159ca7fd355cae95",
     "tools/tickets/tickets.js": "391ffebb5c02575c52891af6eaa5ceebad1ccef424259442c7d3c2c5a6f652b8",
-    "tools/tickets/trace.js": "490a1c767b1cfb959d9f72eae5a44ababbbbafc63b8c0b783c6f129f9d526976"
+    "tools/tickets/trace.js": "3c80ed3cf672139efc595ea6ec64b8e613f3707f0e7939b51a7ff32b806c42a7"
   }
 }

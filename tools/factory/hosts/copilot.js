@@ -71,13 +71,14 @@ function records(stdout) {
 /**
  * What a run returned: its final answer, its session, its own exit code and its errors.
  * With `agent`, the answer is that delegated agent's: its records carry the agentId of its subagent.completed.
+ * `answers` keeps every message of that agent, in order: its summary is not always its last one.
  */
 function summary(recs, agent = null) {
   const result = recs.filter((r) => r.type === 'result').at(-1) || null;
   const ran = agent ? recs.filter((r) => r.type === 'subagent.completed' && r.data?.agentName === agent).map((r) => r.agentId) : [];
   const answers = recs.filter((r) => r.type === 'assistant.message' && typeof r.data?.content === 'string' && r.data.content.trim() && (!agent || ran.includes(r.agentId)));
   const errors = recs.filter((r) => r.type === 'session.error').map((r) => r.data?.message || r.data?.errorCode).filter(Boolean);
-  return { text: answers.at(-1)?.data.content || '', session: result?.sessionId || recs.find((r) => r.type === 'session.start')?.data?.sessionId || null, exitCode: result?.exitCode ?? null, errors, delegated: ran.length > 0 };
+  return { text: answers.at(-1)?.data.content || '', answers: answers.map((a) => a.data.content), session: result?.sessionId || recs.find((r) => r.type === 'session.start')?.data?.sessionId || null, exitCode: result?.exitCode ?? null, errors, delegated: ran.length > 0 };
 }
 
 /** USD of a usage file (--usage-output-file): AI credits at usdPerCredit. 1 AI unit = 1e9 nano units. */
@@ -147,6 +148,7 @@ function create(options = {}) {
             cost: cost(usage(), usdPerCredit),
             seconds: (Date.now() - started) / 1000,
             text: s.text,
+            answers: s.answers,
             session: s.session,
             error: exit === 0 && !undelegated ? undefined : [...s.errors, stderr.slice(-2000)].filter(Boolean).join('\n'),
           });

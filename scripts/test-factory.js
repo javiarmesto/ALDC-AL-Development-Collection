@@ -224,6 +224,27 @@ test('6.0.4 (H5): the same integration refusal twice blocks the ticket at once; 
   assert.match(fs.readFileSync(path.join(root, '.github', 'plans', 'demo', 'tickets', 'T-03.result.md'), 'utf8'), /same problems/);
 });
 
+test('6.0.7: shared-file entries are read from an earlier answer when the last one has none, and a ticket left without them is logged', () => {
+  const summary = '## T-02 Implementation Summary\n\n### Shared File Entries\n- src/Security/BRIUser.PermissionSet.al: page "BRI Add Comment" = X\n\n### Issues / Notes\n- none\n';
+  assert.deepStrictEqual(F.sharedFrom({ text: summary }), { entries: [{ file: 'src/Security/BRIUser.PermissionSet.al', line: 'page "BRI Add Comment" = X' }], section: true, earlier: false });
+  const late = F.sharedFrom({ text: 'Fixed the error; it compiles now.', answers: ['Working on it.', summary, 'Fixed the error; it compiles now.'] });
+  assert.strictEqual(late.entries.length, 1); assert.strictEqual(late.earlier, true); assert.strictEqual(late.section, true);
+  assert.deepStrictEqual(F.sharedFrom({ text: 'Done. The permission lines are to apply at integration.' }), { entries: [], section: false, earlier: false });
+  assert.deepStrictEqual(F.sharedFrom({ text: '### Shared File Entries\n- none\n' }), { entries: [], section: true, earlier: false });
+  const src = fs.readFileSync(path.join(__dirname, '..', 'tools', 'factory', 'factory.js'), 'utf8');
+  assert.match(src, /note\('shared', \{ ticket: t\.data\.id/);
+  assert.match(src, /none named by the implementer, though the ticket lists shared files/);
+  const C = require('../tools/factory/hosts/copilot');
+  const recs = [
+    { type: 'subagent.completed', agentId: 'a1', data: { agentName: 'aldc:al-implementer' } },
+    { type: 'assistant.message', agentId: 'a1', data: { content: summary } },
+    { type: 'assistant.message', agentId: 'a1', data: { content: 'Fixed.' } },
+    { type: 'assistant.message', data: { content: 'delegated' } },
+  ];
+  const s = C.summary(recs, 'aldc:al-implementer');
+  assert.strictEqual(s.text, 'Fixed.'); assert.deepStrictEqual(s.answers, [summary, 'Fixed.']);
+});
+
 test('6.0.6: the log keeps why a role failed and what an implementer that left nothing said', async () => {
   // Seen on Copilot CLI on Windows: the implementer had no shell, wrote nothing, said so and exited 0.
   const { root } = project();
@@ -301,6 +322,44 @@ test('a red build goes to one integrator fix; gating review findings get one cor
   assert.ok(calls.some((c) => c.role === 'integrator' && /build is red/.test(c.prompt)));
   assert.ok(calls.some((c) => c.role === 'integrator' && /AC-02 unmet/.test(c.prompt)));
   assert.strictEqual(calls.filter((c) => c.role === 'spec-reviewer').length, 2);
+});
+
+// The report a reviewer returned on Copilot CLI on Windows (cronus-042): findings inside `review`, criteria as a list.
+const NESTED_REVIEW = (findings, verdict = 'NEEDS_REVISION') => `Done.\n\n### Review-Report (JSON)\n\n\`\`\`json\n${JSON.stringify({ skill: { id: 'al-review-subagent', version: 1 }, outcome: 'completed', review: { verdict, criteria: [{ id: 'AC-01', status: 'met' }, { id: 'AC-02', status: 'unmet' }], findings, security: {} } })}\n\`\`\`\n`;
+
+test('6.0.7: the final review gate fails closed, wherever the reviewer put its findings', async () => {
+  const major = { id: 'agent:missing-permission', severity: 'major', message: 'AC-02 unmet: no permission entry', location: { file: 'App/src/Demo.PermissionSet.al', line: 3 } };
+  // Findings inside review, as that reviewer wrote them.
+  assert.deepStrictEqual(F.gating(F.reviewReport(NESTED_REVIEW([major, { severity: 'minor' }]))).map((f) => f.id), ['agent:missing-permission']);
+  // The same finding at both levels counts once.
+  assert.strictEqual(F.gating({ review: { verdict: 'NEEDS_REVISION', findings: [major] }, findings: [major] }).length, 1);
+  // NEEDS_REVISION with nothing readable as blocker or major still gates, and names the unmet criteria.
+  const bare = F.gating(F.reviewReport(NESTED_REVIEW([])));
+  assert.strictEqual(bare.length, 1);
+  assert.match(bare[0].message, /NEEDS_REVISION.*unmet criteria: AC-02/);
+  // An approved review with minor findings does not gate.
+  assert.strictEqual(F.gating(F.reviewReport(NESTED_REVIEW([{ severity: 'minor' }], 'APPROVED_WITH_RECOMMENDATIONS'))).length, 0);
+
+  // End to end: the nested report gets its correction and a second review, and the log keeps the verdicts.
+  const { root, dir } = project();
+  let reviews = 0;
+  const { run, calls } = await factory(root, script((c) => (c.role === 'spec-reviewer' ? { text: ++reviews === 1 ? NESTED_REVIEW([major]) : REVIEW() } : null)));
+  assert.strictEqual(run.outcome, 'finished', run.reason);
+  assert.strictEqual(calls.filter((c) => c.role === 'spec-reviewer').length, 2);
+  assert.ok(calls.some((c) => c.role === 'integrator' && /AC-02 unmet: no permission entry/.test(c.prompt)));
+  const notes = JSON.parse(fs.readFileSync(path.join(dir, 'factory-run.json'), 'utf8')).runs.at(-1).steps.filter((s) => s.kind === 'review');
+  assert.deepStrictEqual(notes.map((s) => [s.verdict, s.gating]), [['NEEDS_REVISION', 1], ['APPROVED', 0]]);
+});
+
+test('6.0.7: the reviewer is told whether a certified review follows, and the reporter only reports', async () => {
+  const none = await factory(project().root, script());
+  const reviewer = (r) => r.calls.find((c) => c.role === 'spec-reviewer').prompt;
+  assert.match(reviewer(none), /No certified BCQuality review runs after you in this run/);
+  assert.doesNotMatch(reviewer(none), /The certified BCQuality review runs after you/);
+  assert.match(none.calls.find((c) => c.role === 'reporter').prompt, /You only report: do not run a build, a test, a review or the certified BCQuality review yourself/);
+  const line = 'BCQuality certified review: certified | outcome completed | 1/1 leaves accepted | findings B0/M0/m0/i0 | validator PASS | 0.10 USD | x.verdict.json';
+  const withOne = await factory(project().root, script(), { certified: `node -e "console.log('${line}')"` });
+  assert.match(reviewer(withOne), /The certified BCQuality review runs after you\./);
 });
 
 test('no approved spec, no factory', async () => {

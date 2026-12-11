@@ -33,6 +33,19 @@ function sharedEntries(text) {
     .map(([, file, line]) => ({ file: file.trim(), line: line.trim().replace(/^`|`$/g, '') }));
 }
 
+/**
+ * 6.0.7: the shared-file entries of an implementer, from its final answer or, when that one has no
+ * "### Shared File Entries" section, from the latest earlier answer that has one (a host that keeps
+ * them gives `answers`): an agent that the compile gate sent back often ends on a short "fixed".
+ * `section` says whether any answer had the section at all.
+ */
+function sharedFrom(res) {
+  const has = (t) => /###\s*Shared File Entries/i.test(String(t || ''));
+  const earlier = (Array.isArray(res?.answers) ? res.answers : []).slice().reverse().find(has);
+  const text = has(res?.text) ? res.text : earlier;
+  return { entries: sharedEntries(text), section: text !== undefined && has(text), earlier: !has(res?.text) && earlier !== undefined };
+}
+
 /** A titled JSON report block, parsed: the title above the fence, or (6.0.4) inside it as its first
  * line, as one validator wrote it in the sales-commission run. `accept` checks the shape; null when
  * no block passes. */
@@ -65,10 +78,22 @@ function validationReport(text) {
   return titledBlock(text, 'Validation-Report', (v) => Array.isArray(v?.requirements));
 }
 
-/** Gating findings by the review contract's predicate: blocker or major, actionable. */
+/** Gating findings by the review contract's predicate: blocker or major, actionable.
+ * 6.0.7: the gate fails closed. Findings are read at the top level (the contract) and inside `review`,
+ * where a reviewer on Copilot CLI put them (cronus-042: NEEDS_REVISION with a major finding passed as
+ * "gating: 0"). A NEEDS_REVISION verdict with no readable blocker or major finding gates by itself. */
 function gating(report) {
-  const r = report?.review ? report : report?.['Review-Report'] || report || {};
-  return (r.findings || []).filter((f) => ['blocker', 'major'].includes(String(f.severity || '').toLowerCase()));
+  const top = report?.review ? report : report?.['Review-Report'] || report || {};
+  const review = top.review || {};
+  const seen = new Set();
+  const found = [top.findings, review.findings].flatMap((l) => (Array.isArray(l) ? l : []))
+    .filter((f) => f && ['blocker', 'major'].includes(String(f.severity || '').toLowerCase()))
+    .filter((f) => { const key = f.id || f.message || JSON.stringify(f); if (seen.has(key)) return false; seen.add(key); return true; });
+  const verdict = String(review.verdict || top.verdict || '').trim().toUpperCase();
+  if (found.length || verdict !== 'NEEDS_REVISION') return found;
+  const unmet = (TR.reviewCriteria(review.criteria) || { unmet: [] }).unmet;
+  const basis = clip(review['verdict-basis'] || review.notes || '', 300);
+  return [{ id: 'runner:needs-revision', severity: 'major', message: `the review verdict is NEEDS_REVISION but it lists no blocker or major finding${unmet.length ? `; unmet criteria: ${unmet.join(', ')}` : ''}${basis ? `. Reviewer's note: ${basis}` : ''}` }];
 }
 
 /** First line of a failed command's output worth reading: an error line, else the first non-empty one. */
@@ -134,8 +159,10 @@ const P = {
     extra ? `\n${extra}` : '',
   ].join('\n'),
   fix: (req, what) => `Integration step of requirement ${req} on its branch, in pre-approved mode. Fix this and change nothing else:\n\n${what}`,
-  reviewer: (req, dir, files, criteria) => [
-    `final`, `Final review of requirement ${req}, scope phase, spec axis. The certified BCQuality review runs after you.`,
+  // 6.0.7: only say that a certified review follows when one is configured. Told so on a host with none,
+  // a reviewer marked 15 BCQuality articles "covered by the certified review" that never ran (cronus-042).
+  reviewer: (req, dir, files, criteria, certified = true) => [
+    `final`, `Final review of requirement ${req}, scope phase, spec axis. ${certified ? 'The certified BCQuality review runs after you.' : 'No certified BCQuality review runs after you in this run: give every selected BCQuality article its own disposition from the changed code, and mark none as covered by a later review.'}`,
     `Changed files:`, ...files.map((f) => `- ${f}`), '', `Criteria to check (tickets/criteria.md):`, criteria || '(missing)',
     '', `Plan files: ${dir}. Return the Review-Report JSON block.`,
   ].join('\n'),
@@ -150,7 +177,7 @@ const P = {
     '- Code: the app and test folders of this project.',
     'Return the Validation-Report JSON block.',
   ].join('\n'),
-  reporter: (req, dir, sign = []) => `This requirement was built by the ALDC factory runner (tools/factory/factory.js), not by the Conductor: attribute each step to the runner and the crew role that ran it, as factory-run.json records. Write the final report ${path.join(dir, `${req}-complete.md`)} for requirement ${req} from the plan-complete template, consolidating every tickets/T-NN.result.md, factory-run.json, the review files, traceability.md and ${req}-validation.json in ${dir}. Under Requirement coverage, give one row per REQ with the traceability verdict and the validation verdict; list every partial, not covered and manual only point under Not verified with its missing part. Fill Verification, Not verified, Decisions taken without a human and Open risks from evidence only; write not-run with its reason for anything that was not executed.${sign.length ? ` Under Not verified, add a **Human sign-off** list with one line per item of factory-run.json's signoff (${sign.map((x) => x.domain).join(', ')}): the check, the objects and the cited criteria. The run is finished, not signed off, until a human does them.` : ''}`,
+  reporter: (req, dir, sign = []) => `This requirement was built by the ALDC factory runner (tools/factory/factory.js), not by the Conductor: attribute each step to the runner and the crew role that ran it, as factory-run.json records. Write the final report ${path.join(dir, `${req}-complete.md`)} for requirement ${req} from the plan-complete template, consolidating every tickets/T-NN.result.md, factory-run.json, the review files, traceability.md and ${req}-validation.json in ${dir}. Under Requirement coverage, give one row per REQ with the traceability verdict and the validation verdict; list every partial, not covered and manual only point under Not verified with its missing part. Fill Verification, Not verified, Decisions taken without a human and Open risks from evidence only; write not-run with its reason for anything that was not executed. You only report: do not run a build, a test, a review or the certified BCQuality review yourself, and do not start another agent or CLI; what factory-run.json records as not-run stays not-run.${sign.length ? ` Under Not verified, add a **Human sign-off** list with one line per item of factory-run.json's signoff (${sign.map((x) => x.domain).join(', ')}): the check, the objects and the cited criteria. The run is finished, not signed off, until a human does them.` : ''}`,
   retro: (req, dir, outcome) => [
     `Retrospective of the factory run of requirement ${req} (outcome: ${outcome}). Read ${path.join(dir, 'factory-run.json')} (the last run), blocked.md if present, the tickets/T-NN.result.md files and the review files in ${dir}.`,
     `Write ${path.join(dir, 'retro.md')} (replace it if it exists) with: what cost the most and why; retries, refusals and corrections with their cause; and concrete proposals to change rules, skills, crew.json or memory.md, each with the evidence that supports it.`,
@@ -272,7 +299,7 @@ async function runFactory(opts) {
         `| Integration | merged | \`${t.data.id}.integration.json\` |`,
         `| Build after integration | ${commands.verify ? (green ? 'green' : 'red') : 'not-run (no verify command)'} | factory-run.json |`,
         `| Tests | ${commands.test ? (green ? 'pass' : 'fail') : 'not-run (no test command)'} | factory-run.json |`,
-        `| Shared file entries | ${e.length ? 'applied in the integration step' : 'none'} | ${e.map((x) => x.file).join(', ') || '-'} |`, '',
+        `| Shared file entries | ${e.length ? 'applied in the integration step' : (t.data.shared_files || []).length ? 'none named by the implementer, though the ticket lists shared files' : 'none'} | ${e.map((x) => x.file).join(', ') || '-'} |`, '',
         '**Review:** pending final review', ''].join('\n'));
       setStatus(t.data.id, green ? 'done' : 'blocked');
     }
@@ -374,8 +401,12 @@ async function runFactory(opts) {
         const said = r.status === 'empty' ? clip(res.text) : '';
         note('integrate', { ticket: t.data.id, status: r.status, problems: r.problems, conflicts: r.conflicts, ...(said ? { answer: said } : {}) });
         if (r.status === 'merged') {
-          const entries = sharedEntries(res.text);
+          const { entries, section, earlier } = sharedFrom(res);
           fs.writeFileSync(sharedFile(t.data.id), JSON.stringify(entries, null, 2) + '\n');
+          // 6.0.7: a ticket that lists shared files and comes back with no entry for them is logged with
+          // what the implementer said; on Windows a page shipped without its permission lines this way.
+          const declared = t.data.shared_files || [];
+          if (earlier || (declared.length && !entries.length)) note('shared', { ticket: t.data.id, entries: entries.length, declared, section: !section ? 'missing' : earlier ? 'in an earlier answer' : 'present', ...(entries.length ? {} : { answer: clip(res.text) }) });
           merged.push({ t, r, entries }); continue;
         }
         if (fs.existsSync(wt)) I.discard(project, wt);
@@ -407,12 +438,12 @@ async function runFactory(opts) {
     const base = JSON.parse(read(path.join(dir, 'integration.json')) || '{}').baseCommit;
     const changed = () => (spawnSync('git', ['diff', '--name-only', `${base}..HEAD`], { cwd: project, encoding: 'utf8' }).stdout || '').split(/\r?\n/).filter(Boolean);
     for (let i = 0; i < 2; i++) {
-      const res = await step('spec-reviewer', { prompt: P.reviewer(req, dir, changed(), read(path.join(dir, 'tickets', 'criteria.md'))), attempt: i + 1 });
+      const res = await step('spec-reviewer', { prompt: P.reviewer(req, dir, changed(), read(path.join(dir, 'tickets', 'criteria.md')), !!commands.certified), attempt: i + 1 });
       const report = reviewReport(res.text);
       if (!report) throw new Blocked('the final review returned no Review-Report JSON');
       fs.writeFileSync(finalFile, JSON.stringify(report, null, 2) + '\n');
       const g = gating(report);
-      note('review', { axis: 'spec', gating: g.length });
+      note('review', { axis: 'spec', verdict: (report.review || report['Review-Report']?.review || {}).verdict || null, gating: g.length });
       if (!g.length) break;
       if (i === 1) throw new Blocked(`the final review still has ${g.length} gating finding(s) after one correction`);
       await step('integrator', { prompt: P.fix(req, g.map((f) => `- ${f.message || f.title} (${f.location?.file || ''}:${f.location?.line || ''})`).join('\n')) });
@@ -505,4 +536,4 @@ async function main(argv) {
 }
 
 if (require.main === module) main(process.argv).then((code) => { process.exitCode = code; });
-module.exports = { signoff, clip, firstError, nativePaths, certifiedSpend, certifiedCommand, runFactory, sharedEntries, reviewReport, validationReport, gating, Blocked, main };
+module.exports = { signoff, clip, firstError, nativePaths, certifiedSpend, certifiedCommand, runFactory, sharedEntries, sharedFrom, reviewReport, validationReport, gating, Blocked, main };

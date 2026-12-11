@@ -21,7 +21,7 @@ hide:
   <a class="md-button" href="#whats-new">Explore what is new</a>
   <a class="md-button" href="https://github.com/javiarmesto/ALDC-AL-Development-Collection">GitHub</a>
 </div>
-<p class="hero-subnote">ALDC 5.3.0 is the current release on the VS Code Marketplace and on GitHub. Claude Code has its own maintained edition, now 6.0.6, installed from the plugin marketplace and running the unattended local factory. Each channel is delivered separately; see the <a href="https://github.com/javiarmesto/ALDC-AL-Development-Collection#readme">versions by channel</a>.</p>
+<p class="hero-subnote">ALDC 5.3.0 is the current release on the VS Code Marketplace and on GitHub. Claude Code has its own maintained edition, now 6.0.7, installed from the plugin marketplace and running the unattended local factory. Each channel is delivered separately; see the <a href="https://github.com/javiarmesto/ALDC-AL-Development-Collection#readme">versions by channel</a>.</p>
 <div class="hero-pills">
   <span class="pill">Architect → Spec → Conductor</span>
   <span class="pill pill--accent">Copilot Chat · CLI · Claude Code · Codex</span>
@@ -87,7 +87,7 @@ BCQuality is optional and installed separately. Choose plugin or external-worksp
 <div class="aldc-install-grid">
 <a class="aldc-install-card" href="start/?surface=vscode"><span class="resource-kicker">Published extension</span><h3>GitHub Copilot</h3><p>VS Code</p><span class="resource-arrow">→</span></a>
 <a class="aldc-install-card" href="start/?surface=copilot-cli"><span class="resource-kicker">From source</span><h3>GitHub Copilot</h3><p>CLI</p><span class="resource-arrow">→</span></a>
-<a class="aldc-install-card" href="start/?surface=claude"><span class="resource-kicker">Marketplace · 6.0.6</span><h3>Claude Code</h3><p>Plugin</p><span class="resource-arrow">→</span></a>
+<a class="aldc-install-card" href="start/?surface=claude"><span class="resource-kicker">Marketplace · 6.0.7</span><h3>Claude Code</h3><p>Plugin</p><span class="resource-arrow">→</span></a>
 <a class="aldc-install-card" href="start/?surface=codex"><span class="resource-kicker">From source</span><h3>Codex</h3><p>Project setup</p><span class="resource-arrow">→</span></a>
 </div>
 <p class="hero-subnote">The VSIX updates the VS Code extension. Each project toolkit and each terminal plugin has its own update step.</p>

@@ -1,5 +1,40 @@
 # ALDC Changelog
 
+## [Claude Code plugin 6.0.7] - 2026-12-11
+
+Defects found by the first complete run of the factory on Copilot CLI on Windows with GitHub's models. They are in the factory runner, so they apply to Claude Code as well. `aldc` and `aldc-extras` move to 6.0.7.
+
+### Fixed
+- **The final review let a `NEEDS_REVISION` pass.** The reviewer returned its findings inside `review`, not at the top of the report as the contract says, and the runner looked only at the top: it logged `gating: 0` for a report with one major finding and went on. The runner now reads findings in both places, and a `NEEDS_REVISION` verdict with no blocker or major finding still stops the run for a correction, naming the unmet criteria. Replaying the report of that run through the fixed gate gives one gating finding.
+- **The traceability matrix read "not evaluated" for every criterion.** The reviewer gave `review.criteria` as a list of `{ id, status }`; the contract's form is an object of lists. `trace.js` reads both.
+- **The reviewer was told a certified BCQuality review would follow when none was configured.** It marked 15 articles as covered by a review that never ran. The brief now says which case applies, and without a certified command each selected article gets its own disposition.
+- **The reporter tried to run the certified review itself.** It spent 270 seconds starting another CLI, which failed at sign-in. Its brief now says it only reports: what `factory-run.json` records as not-run stays not-run.
+- **Shared-file entries could be lost without a trace.** In that run a ticket that listed the two permission sets as shared files came back with no entry, and its page was integrated without a grant. Why the entries did not arrive is not established: the evidence was not kept. From now on the runner also reads the `### Shared File Entries` section from an earlier answer of the same agent when its last answer has none (the Copilot CLI host keeps them; an agent sent back by the compile gate can end on a short "fixed"), logs a `shared` step with what the implementer said when a ticket that lists shared files returns no entry, and says so in the ticket's result. With the gate fixed, the final review catches such a miss and the integration step corrects it.
+
+### Measured on Windows (Copilot CLI, plugin 6.0.6, `aldc-verify` 0.4.3, GitHub's models, an existing AL app of 25 files)
+- The run finished: 27 steps, 1.84 USD, 703 seconds.
+- Both tickets were built in their worktrees at the first try (0.18 and 0.16 USD, about a minute each) and compiled green there. One implementer ran the compile itself, so the agent has a shell on Windows since 6.0.6.
+- The validator caught what the review gate let through: a requirement contradicted, one correction by the integration step, then covered and partial.
+- The delivered AL, compiled afterwards on Linux with `alc` 18.1: 0 errors, 0 warnings.
+- Checked on Linux with Copilot CLI offline, a stub model and the real compiler: the same scenario with the fixed runner stops at the review (`gating: 1`), the integration step adds the permission lines, the second review approves and the run finishes.
+- Still open: after a correction made by the validation step the review and the matrix are not run again, so their files can be stale; a `FAILED` verdict with no finding does not gate; there is no certified BCQuality review on the Copilot host; the credit cap; `agent` mode on Windows.
+
+### En castellano
+
+Defectos encontrados en la primera ejecución completa de la fábrica con Copilot CLI en Windows y los modelos de GitHub. Están en el ejecutor de la fábrica, así que también valen para Claude Code. `aldc` y `aldc-extras` pasan a la 6.0.7.
+
+**Corregido**
+- **La revisión final dejaba pasar un `NEEDS_REVISION`.** El revisor devolvió los hallazgos dentro de `review` y el ejecutor solo miraba la raíz del informe: anotó `gating: 0` con un hallazgo grave y siguió. Ahora lee los dos sitios, y un `NEEDS_REVISION` sin hallazgos graves también para la ejecución y pide corrección.
+- **La matriz de trazabilidad daba "not evaluated" en todos los criterios.** El revisor entregó los criterios como lista de `{ id, status }`; `trace.js` lee ya las dos formas.
+- **Al revisor se le decía que después venía una revisión certificada de BCQuality aunque no hubiera ninguna configurada.** Ahora el encargo dice cuál es el caso.
+- **El informador intentaba lanzar la revisión certificada por su cuenta** (270 segundos perdidos). Su encargo dice ahora que solo informa.
+- **Las entradas de ficheros compartidos podían perderse sin dejar rastro.** Un ticket con los dos conjuntos de permisos como ficheros compartidos volvió sin entradas y su página se integró sin permiso. La causa no está establecida porque no quedó evidencia. Ahora el ejecutor busca la sección también en respuestas anteriores del mismo agente, anota un paso `shared` con lo que dijo el implementador y lo refleja en el resultado del ticket.
+
+**Medido en Windows**
+- La ejecución terminó: 27 pasos, 1,84 USD, 703 segundos. Los dos tickets se construyeron a la primera en su worktree y compilaron en verde.
+- El AL entregado compila sin errores ni avisos (compilado después en Linux con `alc` 18.1).
+- Pendiente: tras una corrección hecha en la validación no se repiten la revisión ni la matriz; no hay revisión certificada de BCQuality en el host de Copilot; el tope de créditos; el modo `agent` en Windows.
+
 ## [Claude Code plugin 6.0.6] - 2026-12-11
 
 Two defects found by the first run of the factory on Copilot CLI on Windows with GitHub's models (Copilot CLI 1.0.125). `aldc` and `aldc-extras` move to 6.0.6. On Claude Code the agents get the same tools as before (checked with Claude Code 2.1.345 against a stub endpoint for the implementer, the conductor and triage).
