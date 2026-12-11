@@ -1,5 +1,18 @@
 # ALDC Changelog
 
+## [Unreleased] - Copilot port, phase 0: a host-neutral factory core
+
+First step of taking the factory to GitHub Copilot (CLI, app, cloud agent). No host adapter for Copilot yet: this removes what tied the core to one host. On the Claude Code surface nothing changes.
+
+### Changed
+- **The working folder is a setting, not `.claude`.** `factory.js` and `integrate.js` put ticket worktrees in `<work.dir>/worktrees` and read the compile gate's record from `<work.dir>/.aldc-verify/state.json`. `work.dir` comes from `ALDC_WORK_DIR`, then `aldc.yaml` (`work: dir:`), then `.aldc`. The Claude Code plugin ships `work: dir: ".claude"`, so its paths stay as they were; the root tools, the Copilot CLI copy and the Codex copy now use `.aldc` instead of writing under another host's folder. A value outside the project (absolute, with `..`, `.` or `.git`) is not taken.
+- **`crew.json` names the Copilot agent of each role** (`al-researcher`, `al-implementer`, `al-reviewer`), next to the Claude one. They are agent IDs as Copilot CLI derives them from the file names and are **not yet checked against a real Copilot CLI run**. A host with no entry runs a plain prompt.
+- `factory.js --host` reads its default from `ALDC_FACTORY_HOST` (still `claude` when unset) and lists the adapters that ship when the name is wrong. The cutter prompt names the tickets skill before the Claude Code slash command.
+
+### Fixed
+- **Outside Claude Code the factory committed its own state.** Only `.claude/` was left out of an integration. With plans in `.github/plans` (root tools, Copilot) the integration commit took `factory-run.json`, `integration.json` and the tickets, and left the tree dirty with the rest. Every surface now leaves out the same things: `work.dir`, `plans.root`, `audits.root` and the folders agent hosts keep in a project (`.claude`, `.agents`, `.aldc`), so a project worked from two hosts does not get one host's files committed by the other. The requirement branch carries what ships; plans stay on disk for the person who commits them, as they already did on Claude Code.
+- `tickets.js` skipped only `.claude` when it looked for `app.json`; it now skips the working folder too, whose worktrees hold a copy of every app.
+
 ## [Claude Code plugin 6.0.4] - 2026-12-04
 
 Settles the factory after the fase-7 measurement (credit-hold, sales-commission). `aldc` and `aldc-extras` move to 6.0.4.

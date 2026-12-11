@@ -20,7 +20,7 @@ const MODES = ['afk', 'hitl'];
 const REQUIRED = ['id', 'title', 'depends_on', 'mode', 'object_ids', 'acceptance', 'status'];
 const LISTS = ['depends_on', 'acceptance', 'bcq', 'shared_files', 'object_ids'];
 
-const { read, plansRoot, parallel } = require('./lib');
+const { read, plansRoot, parallel, workDir } = require('./lib');
 
 const ticketsDir = (project, req) => path.join(plansRoot(project), req, 'tickets');
 
@@ -83,7 +83,8 @@ function loadCriteria(project, req) {
 /** idRanges of every app.json under the project (bounded walk). */
 function appRanges(project) {
   const out = [];
-  const skip = new Set(['.git', '.alpackages', '.claude', 'node_modules', '.github', '.vscode']);
+  // Host and tool folders, and ALDC's working folder: its worktrees hold copies of every app.json.
+  const skip = new Set(['.git', '.alpackages', '.claude', '.agents', '.aldc', workDir(project).dir.split('/')[0], 'node_modules', '.github', '.vscode']);
   (function walk(dir, depth) {
     if (depth > 4) return;
     let entries; try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }

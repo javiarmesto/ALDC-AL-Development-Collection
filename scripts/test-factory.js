@@ -74,7 +74,10 @@ test('from an approved spec to a reviewed branch: research, cut, one parallel wa
   assert.strictEqual(impl.length, 3);
   assert.ok(Math.max(...impl.map((c) => c.startedAt)) - Math.min(...impl.map((c) => c.startedAt)) < 150, 'launched together');
   assert.strictEqual(new Set(impl.map((c) => c.cwd)).size, 3);
-  assert.ok(impl.every((c) => /[\\/]\.claude[\\/]worktrees[\\/]factory-T-0\d-1$/.test(c.cwd)));
+  // The root tools ship no work.dir, so the neutral default applies: .aldc, not a host's folder.
+  assert.ok(impl.every((c) => /[\\/]\.aldc[\\/]worktrees[\\/]factory-T-0\d-1$/.test(c.cwd)));
+  assert.ok(!fs.existsSync(path.join(root, '.claude')), 'nothing is written under .claude');
+  assert.match(fs.readFileSync(path.join(root, '.git', 'info', 'exclude'), 'utf8'), /^\.aldc\/worktrees\/$/m);
   // aldc/demo carries one merge per ticket and the integration commit; no worktree is left.
   assert.strictEqual(git(root, 'branch', '--show-current'), 'aldc/demo');
   assert.match(git(root, 'log', '--merges', '--format=%s'), /Merge T-03.*\n.*Merge T-02.*\n.*Merge T-01/);
@@ -239,7 +242,7 @@ test('a dead run: its leftover worktree is removed and its in-progress ticket re
   await factory(root, script(), { caps: { budgetUsd: 0.9 } });            // research + cut, then the cap
   // Simulate a session that died mid-wave: T-01 in progress with a worktree on disk.
   T.setStatus(root, 'demo', 'T-01', 'in-progress');
-  git(root, 'worktree', 'add', '-q', path.join(root, '.claude', 'worktrees', 'agent-dead'), '-b', 'worktree-agent-dead');
+  git(root, 'worktree', 'add', '-q', path.join(root, '.aldc', 'worktrees', 'agent-dead'), '-b', 'factory/demo/T-01-1');
   const { run } = await factory(root, script());
   assert.strictEqual(run.outcome, 'finished', run.reason);
   assert.ok(run.steps.some((s) => s.kind === 'cleanup' && s.removed === 1));
@@ -388,7 +391,7 @@ test('6.0.4 (H6): the certified step records the review\'s token totals next to 
 
 test('6.0.3: a worktree or a folder outside git stops the run before any role spends money', async () => {
   const { root } = project();
-  const wt = path.join(root, '.claude', 'worktrees', 'side');
+  const wt = path.join(root, '.aldc', 'worktrees', 'side');
   git(root, 'worktree', 'add', '-q', wt, '-b', 'side');
   fs.mkdirSync(path.join(wt, '.github', 'plans', 'demo'), { recursive: true });
   fs.writeFileSync(path.join(wt, '.github', 'plans', 'demo', 'demo.spec.md'), '# Spec\n');
@@ -529,4 +532,67 @@ test('6.0.4: a SPEC gate line in decisions.md names a blocking decision without 
   assert.deepStrictEqual(TR.gate(root, 'demo').blocking.map((r) => r.id), ['DEC-01']);
   fs.appendFileSync(path.join(dir, 'decisions.md'), '- DEC-01: B, own field (human)\n- SPEC gate demo [SPEC-01] (2026-12-04): approved by Javi\n');
   assert.strictEqual(TR.gate(root, 'demo').ok, true);
+});
+
+// ── Host-neutral core (phase 0 of the Copilot port) ──────────────────────────────────
+test('work.dir: project aldc.yaml and ALDC_WORK_DIR move the worktrees; the folder is never integrated and holds the gate evidence', async () => {
+  const L = require('../tools/tickets/lib');
+  const I = require('../tools/tickets/integrate');
+  const { root, dir } = project();
+  assert.deepStrictEqual(L.workDir(root), { dir: '.aldc', source: 'default' });
+  fs.writeFileSync(path.join(root, 'aldc.yaml'), 'work:\n  dir: ".factory/"\n');
+  assert.deepStrictEqual(L.workDir(root), { dir: '.factory', source: 'project aldc.yaml' });
+  // A value that would leave the project, or hide all of it, is not taken.
+  for (const bad of ['..', '/tmp/x', '.git', '.', 'a/../b']) {
+    fs.writeFileSync(path.join(root, 'aldc.yaml'), `work:\n  dir: "${bad}"\n`);
+    assert.strictEqual(L.workDir(root).dir, '.aldc', bad);
+  }
+  fs.writeFileSync(path.join(root, 'aldc.yaml'), 'work:\n  dir: ".factory"\n');
+  git(root, 'add', 'aldc.yaml'); git(root, ...ID, 'commit', '-qm', 'config');
+  // The implementer leaves gate state in its worktree's working folder, as a compile gate does.
+  const s = script((c) => (c.role === 'implementer' ? { cost: 0.5,
+    files: { [`App/src/${c.ticket}.Codeunit.al`]: `codeunit ${RANGES[c.ticket]} "Feature ${c.ticket}"\n{\n}\n`, '.factory/.aldc-verify/state.json': JSON.stringify({ lastGreen: true, history: [{ ok: true }] }) },
+    text: `## ${c.ticket} Implementation Summary\n\n### Shared File Entries\n- none\n` } : null));
+  const { run, calls } = await factory(root, s);
+  assert.strictEqual(run.outcome, 'finished', run.reason);
+  assert.ok(calls.filter((c) => c.role === 'implementer').every((c) => /[\\/]\.factory[\\/]worktrees[\\/]factory-T-0\d-1$/.test(c.cwd)));
+  assert.match(fs.readFileSync(path.join(root, '.git', 'info', 'exclude'), 'utf8'), /^\.factory\/worktrees\/$/m);
+  const rec = JSON.parse(fs.readFileSync(path.join(dir, 'tickets', 'T-01.integration.json'), 'utf8'));
+  assert.deepStrictEqual(rec.gate, { lastGreen: true, history: [{ ok: true }] });
+  assert.deepStrictEqual(rec.files, ['App/src/T-01.Codeunit.al']);
+  assert.strictEqual(git(root, 'ls-files', '.factory'), '', 'nothing of the working folder is on the branch');
+  assert.deepStrictEqual(L.unshipped(root), ['.factory', '.github/plans', '.github/audits', '.claude', '.agents', '.aldc']);
+  // The environment wins over the file, for one run.
+  process.env.ALDC_WORK_DIR = '.run';
+  try { assert.deepStrictEqual(L.workDir(root), { dir: '.run', source: 'ALDC_WORK_DIR' }); assert.strictEqual(I.worktreesRoot(root), path.join(root, '.run', 'worktrees')); }
+  finally { delete process.env.ALDC_WORK_DIR; }
+});
+
+test('the branch carries what ships: not the plans, the audits, or what another host left in the project', async () => {
+  const { root } = project();
+  // The same project was worked from another host before: its plans are still on disk, untracked.
+  fs.mkdirSync(path.join(root, '.claude', 'plans', 'other'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.claude', 'plans', 'other', 'other.spec.md'), '# Spec\n');
+  fs.mkdirSync(path.join(root, '.github', 'workflows'), { recursive: true });
+  const s = script((c) => (c.role === 'integrator' ? { files: { [PERMS]: 'permissionset 50149 "Demo"\n{\n}\n', '.github/workflows/build.yml': 'name: build\n' } } : null));
+  const { run } = await factory(root, s);
+  assert.strictEqual(run.outcome, 'finished', run.reason);
+  assert.deepStrictEqual(git(root, 'ls-files').split('\n'), ['.github/workflows/build.yml', 'App/app.json', PERMS, 'App/src/T-01.Codeunit.al', 'App/src/T-02.Codeunit.al', 'App/src/T-03.Codeunit.al']);
+  // The run's own files stay on disk for the next run and for the person who commits them.
+  assert.match(git(root, 'status', '--porcelain', '-uall'), /\?\? \.github\/plans\/demo\/factory-run\.json/);
+  assert.match(git(root, 'status', '--porcelain', '-uall'), /\?\? \.claude\/plans\/other\/other\.spec\.md/);
+});
+
+test('crew: a role resolves the agent of the host that runs it; a host with no entry runs a plain prompt', async () => {
+  const as = async (name) => {
+    const { root } = project();
+    const calls = [];
+    const host = { ...fake.create({ script: script(), calls }), name };
+    const run = await F.runFactory({ project: root, req: 'demo', host });
+    assert.strictEqual(run.outcome, 'finished', run.reason);
+    return Object.fromEntries(calls.map((c) => [c.role, c.agent]));
+  };
+  assert.deepStrictEqual(await as('copilot'), { researcher: 'al-researcher', cutter: null, implementer: 'al-implementer', integrator: 'al-implementer', 'spec-reviewer': 'al-reviewer', validator: 'al-reviewer', reporter: null, retro: null });
+  assert.strictEqual((await as('claude')).implementer, 'aldc:al-implementer');
+  assert.ok(Object.values(await as('other')).every((a) => a === null));
 });
