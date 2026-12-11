@@ -5,10 +5,10 @@
 //
 // The runner decides the order and enforces the caps; it never calls a model itself. Every piece
 // of judgement is a subsession of one crew role (crew.json), run through a host adapter
-// (hosts/<host>.js: claude, fake; copilot and codex follow the same contract). All state lives in
+// (hosts/<host>.js; every host exports the same create(options) -> { name, describe, run }). All state lives in
 // <plans.root>/<req>/: a dead run is resumed by running the factory again.
 //
-//   node factory.js <req> [--project .] [--host claude] [--crew crew.json] [--budget 15] [--hours 2]
+//   node factory.js <req> [--project .] [--host <name>] [--crew crew.json] [--budget 15] [--hours 2]
 //                        [--parallel N] [--verify "<cmd>"] [--test "<cmd>"] [--certified "<cmd>"] [--request <file>]
 // Exit 0 finished, 1 blocked (blocked.md says why), 3 tool failure.
 const fs = require('fs');
@@ -110,7 +110,7 @@ function signoff(dir, req, steps = []) {
 // ── Prompts (host-neutral: the agent's own contract does the rest) ────────────────────
 const P = {
   researcher: (req, dir) => `Research for requirement ${req}. Read the approved spec ${path.join(dir, `${req}.spec.md`)}${fs.existsSync(path.join(dir, `${req}.architecture.md`)) ? ' and its architecture' : ''}. Return structured findings (AL objects, dependencies, event architecture with its Standard Flow, test project structure), not a plan.`,
-  cutter: (req) => `Run the ALDC tickets workflow for requirement ${req} (on Claude Code: /aldc:tickets ${req}) in pre-approved mode: write tickets/criteria.md and the tickets, and loop on tickets.js validate until it passes. Record the approved-cut gate in decisions.md. Do not build anything.`,
+  cutter: (req) => `Run the ALDC tickets workflow for requirement ${req} (the ALDC tickets skill; on Claude Code: /aldc:tickets ${req}) in pre-approved mode: write tickets/criteria.md and the tickets, and loop on tickets.js validate until it passes. Record the approved-cut gate in decisions.md. Do not build anything.`,
   implementer: (req, dir, ticket, refusal = null) => [
     `You build one ticket of requirement ${req}, in pre-approved mode. You run in a git worktree, in parallel with other tickets.`,
     `Use only the ticket's object_ids, do not edit its shared_files (list the entries you need under "### Shared File Entries"), and do not run git.`,
@@ -280,8 +280,10 @@ async function runFactory(opts) {
     try {
       const res = await step('retro', { prompt: P.retro(req, dir, run.outcome) });
       if (!fs.existsSync(file) && res.text) fs.writeFileSync(file, `# Retro: ${req}\n\n${run.id}\n\n${res.text}\n`);
-      // A retro proposes; anything it changed in tracked files is put back.
-      const touched = porcelain().filter((l) => !before.has(l) && /^ ?M /.test(l)).map((l) => l.slice(3));
+      // A retro proposes; anything it changed in tracked files is put back. Its own plan folder is
+      // where it writes: where plans are versioned, retro.md is a tracked file and must stay.
+      const own = (f) => { const r = path.relative(dir, path.resolve(project, f)); return !!r && !r.startsWith('..') && !path.isAbsolute(r); };
+      const touched = porcelain().filter((l) => !before.has(l) && /^ ?M /.test(l)).map((l) => l.slice(3)).filter((f) => !own(f));
       for (const t of touched) spawnSync('git', ['checkout', '--', t], { cwd: project });
       note('retro', { result: fs.existsSync(file) ? 'written' : 'missing', ...(touched.length ? { reverted: touched } : {}) });
     } catch (e) { note('retro', { result: 'not-run', reason: e.message }); }
@@ -341,7 +343,7 @@ async function runFactory(opts) {
       // Implement in parallel, each ticket in its own worktree cut from the integration branch.
       const jobs = build.map((t) => {
         const n = (tries[t.data.id] = (tries[t.data.id] || 0) + 1);
-        const wt = path.join(project, '.claude', 'worktrees', `factory-${t.data.id}-${n}`);
+        const wt = path.join(I.worktreesRoot(project), `factory-${t.data.id}-${n}`);
         const add = spawnSync('git', ['worktree', 'add', '-q', wt, '-b', `factory/${req}/${t.data.id}-${n}`, 'HEAD'], { cwd: project, encoding: 'utf8' });
         if (add.status !== 0) throw new Error(`git worktree add: ${add.stderr}`);
         return { t, wt, n };
@@ -440,7 +442,7 @@ async function runFactory(opts) {
       if (left <= 0) note('certified', { result: 'not-run', reason: `no run budget left (${spent().toFixed(2)} of ${caps.budgetUsd} USD spent)` });
       else {
         const c = shell('certified', cmd.command);
-        // 6.0.2: the certified review spends model money in its own claude -p calls; count it in the run.
+        // 6.0.2: the certified review spends model money in its own model calls; count it in the run.
         const spend = certifiedSpend(c.stdout);
         const budget = cmd.capped ? { budget: left } : { budget: 'not passed: the command has no {budget} and is not certified-review.js' };
         if (spend.status === 'not-run') note('certified', { result: 'not-run', reason: spend.reason, cost: spend.usd, ...budget, ...(spend.verdict ? { verdict: spend.verdict } : {}) });
@@ -468,17 +470,20 @@ async function runFactory(opts) {
   return run;
 }
 
+/** The host adapters that ship next to this file. */
+const hosts = () => fs.readdirSync(path.join(__dirname, 'hosts')).filter((f) => f.endsWith('.js')).map((f) => f.slice(0, -3)).sort();
+
 async function main(argv) {
   const args = argv.slice(2);
   const opt = (name, d) => { const i = args.indexOf(name); if (i === -1) return d; const v = args[i + 1]; args.splice(i, 2); return v; };
-  const project = opt('--project', '.'), hostName = opt('--host', 'claude'), crewFile = opt('--crew');
+  const project = opt('--project', '.'), hostName = opt('--host', process.env.ALDC_FACTORY_HOST || 'claude'), crewFile = opt('--crew');
   const budget = opt('--budget'), hours = opt('--hours'), parallel = opt('--parallel');
   const verify = opt('--verify'), test = opt('--test'), certified = opt('--certified'), request = opt('--request');
   const [req] = args;
-  if (!req) { console.error('usage: factory.js <req> [--project .] [--host claude|fake] [--crew crew.json] [--budget USD] [--hours H] [--parallel N] [--verify cmd] [--test cmd] [--certified cmd]'); return 3; }
+  if (!req) { console.error(`usage: factory.js <req> [--project .] [--host ${hosts().join('|')}] [--crew crew.json] [--budget USD] [--hours H] [--parallel N] [--verify cmd] [--test cmd] [--certified cmd]`); return 3; }
   let host;
   try { host = require(path.join(__dirname, 'hosts', `${hostName}.js`)).create({ project }); }
-  catch (e) { console.error(`factory: no host adapter ${hostName} (${e.message})`); return 3; }
+  catch (e) { console.error(`factory: no host adapter ${hostName} (${e.message}); available: ${hosts().join(', ')}`); return 3; }
   const caps = {};
   if (budget) caps.budgetUsd = +budget;
   if (hours) caps.hours = +hours;

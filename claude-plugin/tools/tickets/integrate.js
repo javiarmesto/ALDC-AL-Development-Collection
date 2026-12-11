@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 'use strict';
-// aldc-claude 5.5.0 (factory phase 4): deterministic integration of ticket worktrees.
-// Each ticket implementer runs with isolation: worktree and never touches git (the host refuses
+// ALDC 5.5.0 (factory phase 4): deterministic integration of ticket worktrees. Host-neutral: the
+// working folder (worktrees, gate state) is work.dir, and what is never integrated is unshipped,
+// both in lib.js.
+// Each ticket implementer runs in its own worktree and never touches git (some hosts refuse
 // compound git commands inside a worktree). This tool, run by the Conductor from the main
 // checkout, does all of the git work. It commits the ticket's files on the worktree branch,
 // checks them against the ticket and merges the branch into aldc/<req>.
@@ -9,7 +11,7 @@
 //   node integrate.js prepare <req> [--project .]          switch to aldc/<req> (create it from HEAD)
 //   node integrate.js ticket  <req> <T-NN> --worktree <p>  check, commit, merge --no-ff, remove worktree
 //   node integrate.js discard <req> --worktree <p>         remove a worktree and its branch, no merge
-//   node integrate.js commit  <req> --message "<m>"        commit changes outside .claude/ on aldc/<req>
+//   node integrate.js commit  <req> --message "<m>"        commit what ships (lib.js unshipped is left out) on aldc/<req>
 //   node integrate.js cleanup <req>                        remove agent worktrees left by a dead session
 //   node integrate.js status  <req>                        branch, base, merged tickets, leftover worktrees
 // Exit 0 ok, 1 refused (problems, conflict, nothing to integrate), 3 tool failure. Output is JSON.
@@ -17,6 +19,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { loadTickets, parseRanges, ticketsDir, plansRoot } = require('./tickets');
+const { workDir, unshipped } = require('./lib');
 
 const OBJECT = /^\s*(table|tableextension|page|pageextension|pagecustomization|codeunit|report|reportextension|query|xmlport|enum|enumextension|permissionset|permissionsetextension)\s+(\d+)\b/gim;
 const WIN = process.platform === 'win32';
@@ -44,8 +47,14 @@ const stateFile = (project, req) => path.join(plansRoot(project), req, 'integrat
 const readState = (project, req) => { try { return JSON.parse(fs.readFileSync(stateFile(project, req), 'utf8')); } catch { return null; } };
 const writeState = (project, req, s) => { fs.mkdirSync(path.dirname(stateFile(project, req)), { recursive: true }); fs.writeFileSync(stateFile(project, req), JSON.stringify(s, null, 2) + '\n'); };
 
-/** Files changed in a checkout (tracked and untracked), relative and with forward slashes. .claude/ is never integrated. */
-function changedFiles(cwd) {
+/** Whether a relative path (forward slashes) is inside one of the folders that are never integrated. */
+function left(file, dirs) {
+  const f = WIN ? file.toLowerCase() : file;
+  return dirs.some((d) => { const w = WIN ? d.toLowerCase() : d; return f === w || f.startsWith(w + '/'); });
+}
+
+/** Files changed in a checkout (tracked and untracked) that ship, relative and with forward slashes. */
+function changedFiles(cwd, skip = unshipped(mainCheckout(cwd))) {
   const r = git(cwd, ['status', '--porcelain', '-uall', '-z']);
   const files = [];
   const parts = (r.stdout || '').split('\0').filter(Boolean);
@@ -53,7 +62,7 @@ function changedFiles(cwd) {
     const code = parts[i].slice(0, 2); let file = parts[i].slice(3);
     if (code[0] === 'R' || code[0] === 'C') i++; // rename: the next entry is the old path
     file = file.replace(/\\/g, '/');
-    if (!file.startsWith('.claude/')) files.push({ file, deleted: code.includes('D') });
+    if (!left(file, skip)) files.push({ file, deleted: code.includes('D') });
   }
   return files;
 }
@@ -65,12 +74,16 @@ function mainCheckout(cwd) {
   return path.dirname(common);
 }
 
+/** Where ticket worktrees live: <project>/<work.dir>/worktrees. */
+const worktreesRoot = (project) => path.join(project, workDir(project).dir, 'worktrees');
+
 function excludeWorktrees(project) {
   const file = path.join(out(git(project, ['rev-parse', '--path-format=absolute', '--git-dir'])), 'info', 'exclude');
   const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
-  if (!/^\/?\.claude\/worktrees\/?$/m.test(text)) {
+  const entry = `${workDir(project).dir}/worktrees/`;
+  if (!text.split(/\r?\n/).some((l) => l.trim().replace(/^\//, '').replace(/\/?$/, '/') === entry)) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.appendFileSync(file, (text && !text.endsWith('\n') ? '\n' : '') + '.claude/worktrees/\n');
+    fs.appendFileSync(file, (text && !text.endsWith('\n') ? '\n' : '') + entry + '\n');
   }
 }
 
@@ -146,9 +159,9 @@ function removeWorktree(project, worktree, branch) {
 }
 
 /** The compile gate's own record inside a worktree (aldc-verify state), kept before the worktree goes. */
-function gateEvidence(worktree) {
+function gateEvidence(worktree, work) {
   try {
-    const s = JSON.parse(fs.readFileSync(path.join(worktree, '.claude', '.aldc-verify', 'state.json'), 'utf8'));
+    const s = JSON.parse(fs.readFileSync(path.join(worktree, work, '.aldc-verify', 'state.json'), 'utf8'));
     return { lastGreen: !!s.lastGreen, history: (s.history || []).slice(-8) };
   } catch { return null; }
 }
@@ -168,13 +181,14 @@ function integrateTicket(project, req, id, worktree) {
   if (currentBranch(project) !== branch) throw new Error(`the main checkout is on ${currentBranch(project) || 'a detached HEAD'}, not ${branch}: run prepare first`);
   const ticket = findTicket(project, req, id);
   const wtBranch = currentBranch(worktree);
-  const files = changedFiles(worktree);
+  const work = workDir(project).dir, skip = unshipped(project);
+  const files = changedFiles(worktree, skip);
   const record = { ticket: ticket.data.id, title: ticket.data.title, worktree: posix(worktree), worktreeBranch: wtBranch || null, at: new Date().toISOString() };
   const save = (r) => { fs.writeFileSync(path.join(ticketsDir(project, req), `${ticket.data.id}.integration.json`), JSON.stringify({ ...record, ...r }, null, 2) + '\n'); return { ...record, ...r }; };
 
   // Commits the agent made anyway count too: check them like uncommitted files.
-  const committed = out(git(worktree, ['diff', '--name-only', `${branch}...HEAD`], { allowFail: true })).split(/\r?\n/).filter((f) => f && !f.startsWith('.claude/'));
-  if (!files.length && !committed.length) return save({ status: 'empty', problems: ['the worktree has no changes outside .claude/: nothing to integrate'] });
+  const committed = out(git(worktree, ['diff', '--name-only', `${branch}...HEAD`], { allowFail: true })).split(/\r?\n/).filter((f) => f && !left(f, skip));
+  if (!files.length && !committed.length) return save({ status: 'empty', problems: [`the worktree has no changes outside ${skip.join(', ')}: nothing to integrate`] });
   const toCheck = [...files, ...committed.filter((f) => !files.some((x) => x.file === f)).map((file) => ({ file, deleted: !fs.existsSync(path.join(worktree, file)) }))];
   const { problems, objects } = check(worktree, ticket, toCheck);
   if (problems.length) return save({ status: 'refused', problems, files: toCheck.map((f) => f.file), objects });
@@ -195,7 +209,7 @@ function integrateTicket(project, req, id, worktree) {
     return save({ status: 'conflict', commit, conflicts, detail: (merge.stderr || merge.stdout || '').trim().slice(0, 2000), files: files.map((f) => f.file) });
   }
   const mergeCommit = out(git(project, ['rev-parse', 'HEAD']));
-  const gate = gateEvidence(worktree);
+  const gate = gateEvidence(worktree, work);
   const leftover = removeWorktree(project, worktree, wtBranch);
   const state = readState(project, req) || { req, branch, merged: [] };
   state.merged = [...(state.merged || []).filter((m) => m.ticket !== ticket.data.id), { ticket: ticket.data.id, commit, merge: mergeCommit }];
@@ -215,22 +229,24 @@ function commitIntegration(project, req, message) {
   if (!message) throw new Error('--message "<text>" is required');
   const branch = branchName(req);
   if (currentBranch(project) !== branch) throw new Error(`the main checkout is not on ${branch}`);
-  const files = changedFiles(project);
+  const files = changedFiles(project, unshipped(project));
   if (!files.length) return { status: 'clean', files: [] };
   for (const { file, deleted } of files) git(project, deleted ? ['rm', '--cached', '--quiet', '--', file] : ['add', '--', file]);
   git(project, [...identity(project), 'commit', '--quiet', '-m', message]);
   return { status: 'committed', commit: out(git(project, ['rev-parse', 'HEAD'])), files: files.map((f) => f.file) };
 }
 
-/** Linked worktrees of agents: under .claude/worktrees/ or on a worktree-agent-* branch. */
+/** Linked worktrees of agents: under <work.dir>/worktrees/ or on a worktree-agent-* branch. */
 function agentWorktrees(project) {
+  const mark = `/${workDir(project).dir}/worktrees/`;
+  const under = (p) => (WIN ? p.toLowerCase().includes(mark.toLowerCase()) : p.includes(mark));
   const list = out(git(project, ['worktree', 'list', '--porcelain'], { allowFail: true }));
   const items = [];
   for (const block of list.split(/\r?\n\r?\n/)) {
     const wt = block.match(/^worktree (.+)$/m); const br = block.match(/^branch refs\/heads\/(.+)$/m);
     if (!wt || same(wt[1], project)) continue;
     const p = wt[1].replace(/\\/g, '/');
-    if (/\/\.claude\/worktrees\//.test(p) || /^worktree-agent-/.test(br ? br[1] : '')) items.push({ worktree: p, branch: br ? br[1] : null });
+    if (under(p) || /^worktree-agent-/.test(br ? br[1] : '')) items.push({ worktree: p, branch: br ? br[1] : null });
   }
   return items;
 }
@@ -239,7 +255,7 @@ function cleanup(project) {
   const removed = agentWorktrees(project);
   for (const w of removed) removeWorktree(project, w.worktree, w.branch);
   // Folders git already forgot: a removal that hit a locked file on Windows left them behind.
-  const root = path.join(project, '.claude', 'worktrees');
+  const root = worktreesRoot(project);
   const orphans = [];
   for (const name of fs.existsSync(root) ? fs.readdirSync(root) : []) {
     const dir = path.join(root, name);
@@ -278,4 +294,4 @@ function main(argv) {
 }
 
 if (require.main === module) process.exitCode = main(process.argv);
-module.exports = { checkout, prepare, integrateTicket, discard, commitIntegration, cleanup, status, objectsIn, matchesShared, changedFiles, agentWorktrees, main };
+module.exports = { checkout, prepare, integrateTicket, discard, commitIntegration, cleanup, status, objectsIn, matchesShared, changedFiles, agentWorktrees, worktreesRoot, main };

@@ -52,6 +52,12 @@ testing:
 tickets:
   parallel: 3
 
+# ALDC's working folder in the project: ticket worktrees (<dir>/worktrees) and the compile gate's
+# state live here, and nothing in it is integrated into a requirement branch. Claude Code keeps
+# its own agent worktrees under .claude, so this surface uses it. Override per run with ALDC_WORK_DIR.
+work:
+  dir: ".claude"
+
 # External citable knowledge base: an audit/citation layer for al-reviewer (phase,
 # increment and audit scopes) and Triage (al-code-review), and design knowledge for Architect, Spec and Conductor through
 # al-knowledge-consultant (al-knowledge). Does NOT replace instructions or skills.

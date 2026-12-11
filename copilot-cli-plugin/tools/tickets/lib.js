@@ -6,6 +6,15 @@
 // plans.root: the project's aldc.yaml, else the aldc.yaml of the surface that ships these files
 // (the nearest one above this folder: .claude/plans, .agents/plans or .github/plans), else
 // .github/plans.
+//
+// work.dir: ALDC's working folder inside the project. Ticket worktrees (<work.dir>/worktrees) and
+// the compile gate's state live under it, and nothing in it is ever integrated into a requirement
+// branch. ALDC_WORK_DIR, else aldc.yaml (project, then surface), else .aldc. The Claude Code
+// surface ships .claude, where that host keeps its own agent worktrees.
+//
+// unshipped: what an integration never takes into a requirement branch. ALDC's own folders (work.dir,
+// plans.root, audits.root) and the folders agent hosts keep in a project, whichever host runs: a
+// project worked from two hosts must not get one host's state committed by the other.
 const fs = require('fs');
 const path = require('path');
 
@@ -62,4 +71,29 @@ function parallel(project) {
   return { parallel: 3, source: 'default' };
 }
 
-module.exports = { read, yamlValue, surfaceYaml, setting, plansRoot, parallel };
+/** ALDC's working folder, relative to the project with forward slashes: { dir, source }.
+ * ALDC_WORK_DIR > aldc.yaml work.dir > .aldc. A value that is not a folder inside the project
+ * (absolute, with .., the project itself or .git) is skipped: everything under it is left out
+ * of every integration, so a wrong value must not widen that. */
+function workDir(project) {
+  const clean = (v) => String(v || '').trim().replace(/\\/g, '/').replace(/^(\.\/)+/, '').replace(/\/+$/, '');
+  const valid = (v) => { const d = clean(v); return !!d && !path.isAbsolute(d) && !/^[a-z]:/i.test(d) && !d.split('/').some((p) => !p || p === '.' || p === '..') && d.split('/')[0].toLowerCase() !== '.git'; };
+  const env = process.env.ALDC_WORK_DIR;
+  if (valid(env)) return { dir: clean(env), source: 'ALDC_WORK_DIR' };
+  const s = setting(project, 'work', 'dir');
+  if (s && valid(s.value)) return { dir: clean(s.value), source: s.source };
+  return { dir: '.aldc', source: 'default' };
+}
+
+const HOST_DIRS = ['.claude', '.agents', '.aldc'];
+
+/** Project-relative folders (forward slashes) that are never integrated, outermost only. */
+function unshipped(project) {
+  const root = path.resolve(project || '.');
+  const rel = (abs) => { const r = path.relative(root, abs).split(path.sep).join('/'); return r && !r.startsWith('..') && !path.isAbsolute(r) ? r : null; };
+  const audits = setting(project, 'audits', 'root');
+  const all = [...new Set([workDir(project).dir, rel(plansRoot(project)), rel(path.resolve(root, audits ? audits.value : '.github/audits')), ...HOST_DIRS].filter(Boolean))];
+  return all.filter((d) => !all.some((o) => o !== d && d.startsWith(o + '/')));
+}
+
+module.exports = { read, yamlValue, surfaceYaml, setting, plansRoot, parallel, workDir, unshipped };
