@@ -280,8 +280,10 @@ async function runFactory(opts) {
     try {
       const res = await step('retro', { prompt: P.retro(req, dir, run.outcome) });
       if (!fs.existsSync(file) && res.text) fs.writeFileSync(file, `# Retro: ${req}\n\n${run.id}\n\n${res.text}\n`);
-      // A retro proposes; anything it changed in tracked files is put back.
-      const touched = porcelain().filter((l) => !before.has(l) && /^ ?M /.test(l)).map((l) => l.slice(3));
+      // A retro proposes; anything it changed in tracked files is put back. Its own plan folder is
+      // where it writes: where plans are versioned, retro.md is a tracked file and must stay.
+      const own = (f) => { const r = path.relative(dir, path.resolve(project, f)); return !!r && !r.startsWith('..') && !path.isAbsolute(r); };
+      const touched = porcelain().filter((l) => !before.has(l) && /^ ?M /.test(l)).map((l) => l.slice(3)).filter((f) => !own(f));
       for (const t of touched) spawnSync('git', ['checkout', '--', t], { cwd: project });
       note('retro', { result: fs.existsSync(file) ? 'written' : 'missing', ...(touched.length ? { reverted: touched } : {}) });
     } catch (e) { note('retro', { result: 'not-run', reason: e.message }); }

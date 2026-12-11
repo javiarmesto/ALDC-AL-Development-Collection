@@ -11,6 +11,7 @@ First step of taking the factory to GitHub Copilot (CLI, app, cloud agent). No h
 
 ### Fixed
 - **Outside Claude Code the factory committed its own state.** Only `.claude/` was left out of an integration. With plans in `.github/plans` (root tools, Copilot) the integration commit took `factory-run.json`, `integration.json` and the tickets, and left the tree dirty with the rest. Every surface now leaves out the same things: `work.dir`, `plans.root`, `audits.root` and the folders agent hosts keep in a project (`.claude`, `.agents`, `.aldc`), so a project worked from two hosts does not get one host's files committed by the other. The requirement branch carries what ships; plans stay on disk for the person who commits them, as they already did on Claude Code.
+- **The retro's own file was put back where plans are versioned.** A retro may not change tracked files, so with a tracked `retro.md` (plans committed by hand, on any surface) its update was reverted and the step still said `written`. Files in the requirement's plan folder are now left alone; code it touches is still put back.
 - `tickets.js` skipped only `.claude` when it looked for `app.json`; it now skips the working folder too, whose worktrees hold a copy of every app.
 
 ## [Claude Code plugin 6.0.4] - 2026-12-04

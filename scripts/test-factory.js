@@ -583,6 +583,20 @@ test('the branch carries what ships: not the plans, the audits, or what another 
   assert.match(git(root, 'status', '--porcelain', '-uall'), /\?\? \.claude\/plans\/other\/other\.spec\.md/);
 });
 
+test('plans versioned by hand: the retro keeps what it writes in its plan folder; code it touched is put back', async () => {
+  const { root, dir } = project();
+  fs.writeFileSync(path.join(dir, 'retro.md'), '# Retro of an earlier run\n');
+  git(root, 'add', '.github/plans/demo/demo.spec.md'); git(root, 'add', '.github/plans/demo/retro.md'); git(root, ...ID, 'commit', '-qm', 'plans');
+  const s = script((c) => (c.role === 'retro' ? { files: { '.github/plans/demo/retro.md': '# Retro of this run\n', 'App/app.json': '{}' } } : null));
+  const { run } = await factory(root, s);
+  assert.strictEqual(run.outcome, 'finished', run.reason);
+  assert.deepStrictEqual(run.steps.at(-1), { ...run.steps.at(-1), kind: 'retro', result: 'written', reverted: ['App/app.json'] });
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'retro.md'), 'utf8'), '# Retro of this run\n');
+  assert.match(fs.readFileSync(path.join(root, 'App', 'app.json'), 'utf8'), /idRanges/);
+  // The tracked plan files were changed by the run and are still not on the branch.
+  assert.strictEqual(git(root, 'log', '--format=%s', '--', '.github/plans').trim(), 'plans');
+});
+
 test('crew: a role resolves the agent of the host that runs it; a host with no entry runs a plain prompt', async () => {
   const as = async (name) => {
     const { root } = project();
