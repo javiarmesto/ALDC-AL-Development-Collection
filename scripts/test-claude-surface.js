@@ -816,3 +816,54 @@ test('6.0.4: versions agree: plugin manifests, both marketplaces, and each pinne
     if (p.source.ref) assert.strictEqual(p.source.ref, `v${p.version}`, `${p.name}: ref ${p.source.ref} vs version ${p.version}`);
   }
 });
+
+// Copilot CLI loads this plugin as it is. The payloads below have the shape its 1.0.124 sent these hooks:
+// Claude Code's event and tool names, its own argument names, and <server>-<tool> for MCP tools.
+const SUBSCRIBER = "[EventSubscriber(ObjectType::Codeunit, Codeunit::\"Release Sales Document\", 'OnAfterReleaseSalesDoc', '', false, false)]";
+
+test('Copilot CLI: the write gates read path and file_text, and an MCP lookup counts as looking at the publisher', () => {
+  const cwd = project(); const f = path.join(cwd, 'app', 'src', 'H.Codeunit.al');
+  const create = (s) => ({ hook_event_name: 'PreToolUse', cwd, session_id: s, tool_name: 'Write', tool_input: { path: f, file_text: SUBSCRIBER } });
+  const s1 = sid();
+  assert.strictEqual(run('flow-scout.js', create(s1)).hookSpecificOutput.permissionDecision, 'deny');
+  assert.strictEqual(run('flow-scout.js', { ...create(s1), tool_name: 'Edit', tool_input: { path: f, old_str: 'x', new_str: SUBSCRIBER } }), null, 'once per publisher');
+  const s2 = sid();
+  run('flow-scout.js', { cwd, session_id: s2, tool_name: 'al-symbols-mcp-al_search_object_members', tool_input: { objectName: 'Release Sales Document', memberType: 'procedures' } });
+  assert.strictEqual(run('flow-scout.js', create(s2)), null, 'the publisher was looked up through the symbols server');
+  const matcher = JSON.parse(fs.readFileSync(path.join(HOOKS, 'hooks.json'), 'utf8')).hooks.PreToolUse.find((g) => /flow-scout/.test(g.hooks[0].command)).matcher;
+  for (const tool of ['al-symbols-mcp-al_search_object_members', 'microsoft-docs-microsoft_docs_search', 'mcp__plugin_aldc_al-symbols-mcp__al_packages', 'Write'])
+    assert.match(tool, new RegExp(`^(${matcher})$`), `the scout is called for ${tool}`);
+
+  fs.writeFileSync(f, `codeunit 50101 H {\n    ${SUBSCRIBER}\n    local procedure A() begin end;\n}`);
+  const post = { hook_event_name: 'PostToolUse', cwd, tool_name: 'Write', tool_input: { path: f, file_text: 'x' }, tool_result: { result_type: 'success' } };
+  assert.match(run('artifact-gate.js', post).reason, /without a one-line comment/);
+  fs.writeFileSync(f, `codeunit 50101 H {\n    // After release: the document is final.\n    ${SUBSCRIBER}\n    local procedure A() begin end;\n}`);
+  assert.strictEqual(run('artifact-gate.js', post), null);
+});
+
+test('Copilot CLI: a delegation by agent_type is briefed and keeps only the arguments its task tool has', () => {
+  const input = { agent_type: 'aldc:al-implementer', description: 'Build T-01', prompt: 'Build T-01', name: 'impl', mode: 'sync' };
+  const u = run('agent-brief.js', { hook_event_name: 'PreToolUse', cwd: project(), tool_name: 'Agent', tool_input: input }, { ALDC_GATES: 'pre-approved' }).hookSpecificOutput.updatedInput;
+  assert.match(u.prompt, /ALDC autonomy: pre-approved/);
+  assert.match(u.prompt, /Standard Flow: before subscribing/);
+  assert.deepStrictEqual(Object.keys(u).sort(), Object.keys(input).sort(), 'no Claude Code argument is added to the Copilot CLI call');
+  assert.strictEqual(run('agent-brief.js', { cwd: project(), tool_name: 'Agent', tool_input: { ...input, agent_type: 'general-purpose' } }), null);
+});
+
+test('Copilot CLI: the session context is also given where that host reads it, and only there', () => {
+  const cwd = project();
+  const copilot = run('session-context.js', { hook_event_name: 'SessionStart', cwd, session_id: sid(), source: 'new' }, { COPILOT_CLI: '1' });
+  assert.match(copilot.additionalContext, /ALDC autonomy: human/);
+  assert.strictEqual(copilot.additionalContext, copilot.hookSpecificOutput.additionalContext);
+  assert.ok(!('additionalContext' in run('session-context.js', { cwd, session_id: sid() }, { COPILOT_CLI: '' })), 'Claude Code gets the output it always got');
+});
+
+test('Copilot CLI: every MCP tool an agent lists has the name that host gives it', () => {
+  for (const file of fs.readdirSync(AGENTS_DIR)) {
+    const tools = String(front(path.join(AGENTS_DIR, file)).data.tools || '').split(',').map((t) => t.trim());
+    for (const m of tools.map((t) => t.match(/^mcp__(?!plugin_)(.+?)__(.+)$/)).filter(Boolean))
+      assert.ok(tools.includes(`${m[1]}/${m[2]}`), `${file}: ${m[0]} without ${m[1]}/${m[2]}`);
+  }
+  // A read-only agent stays read-only under both vocabularies.
+  assert.doesNotMatch(front(path.join(AGENTS_DIR, 'al-reviewer.md')).data.tools, /al\/al_(compile|build|downloadsymbols)/);
+});

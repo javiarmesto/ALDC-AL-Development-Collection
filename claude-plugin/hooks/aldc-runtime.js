@@ -94,6 +94,20 @@ function readStdin() {
   try { return JSON.parse(fs.readFileSync(0, 'utf8')); } catch { return null; }
 }
 
+// The same hooks run under Copilot CLI, which loads this plugin as it is (measured with 1.0.124). It sends Claude
+// Code's event and tool names (Write, Edit, Read, Agent) with its own argument names: path for file_path, file_text
+// for content, old_str/new_str for old_string/new_string, agent_type for subagent_type. MCP tools keep its own
+// names there (<server>-<tool>, not mcp__<server>__<tool>).
+/** The file a Write/Edit names, under either host. */
+const toolFile = (input) => String(input?.file_path ?? input?.path ?? '');
+/** The text a Write/Edit adds, under either host. */
+const toolText = (input) => String(input?.content ?? input?.file_text ?? input?.new_string ?? input?.new_str ?? (input?.edits || []).map((e) => e.new_string).join('\n'));
+/** The agent a delegation names, under either host. */
+const agentType = (input) => input?.subagent_type ?? input?.agent_type;
+/** Copilot CLI reads a hook's context from additionalContext at the top level; Claude Code from hookSpecificOutput. */
+const forHost = (out) => (process.env.COPILOT_CLI && out?.hookSpecificOutput?.additionalContext
+  ? { ...out, additionalContext: out.hookSpecificOutput.additionalContext } : out);
+
 /** Root of the bcquality plugin, the same one the host loads its skills from:
  *  BCQUALITY_HOME, else a directory-sourced marketplace (the host loads skills from that
  *  folder, not from the cache), else the installed cache path. A different root from the
@@ -279,4 +293,4 @@ function enabledPluginIds(name, cwd = process.cwd()) {
   }).map(([id]) => id);
 }
 
-module.exports = { testRunner, readState, writeState, bcqualityDisabled, bcqualityDisabledLeaves, bcqualitySetting, bcqualityRoot, bcqualityProvenance, bcqualitySkill, bcqualityArticles, bcqualitySelection, alSource, briefFiles, pluginInstalled, enabledPluginIds, configDir, PLUGIN_ROOT, autonomy, plansRoot, bcqualityInstalled, rulesBrief, sessionFile, readStdin, yamlValue, read };
+module.exports = { testRunner, readState, writeState, bcqualityDisabled, bcqualityDisabledLeaves, bcqualitySetting, bcqualityRoot, bcqualityProvenance, bcqualitySkill, bcqualityArticles, bcqualitySelection, alSource, briefFiles, pluginInstalled, enabledPluginIds, configDir, PLUGIN_ROOT, autonomy, plansRoot, bcqualityInstalled, rulesBrief, sessionFile, readStdin, toolFile, toolText, agentType, forHost, yamlValue, read };

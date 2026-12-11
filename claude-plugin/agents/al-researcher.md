@@ -1,7 +1,7 @@
 ---
 name: al-researcher
 description: AL Researcher - AL-aware research and context gathering for Business Central development. Returns structured findings to Conductor for plan creation.
-tools: Read, Glob, Grep, LSP, mcp__al-symbols-mcp__*, mcp__plugin_aldc_al-symbols-mcp__*, mcp__context7__*, mcp__plugin_aldc_context7__*, mcp__microsoft-docs__*, mcp__plugin_aldc_microsoft-docs__*, mcp__al__al_symbolsearch, mcp__al__al_getdiagnostics, mcp__al__al_getpackagedependencies, WebSearch, WebFetch, Skill
+tools: Read, Glob, Grep, LSP, mcp__al-symbols-mcp__*, mcp__plugin_aldc_al-symbols-mcp__*, mcp__context7__*, mcp__plugin_aldc_context7__*, mcp__microsoft-docs__*, mcp__plugin_aldc_microsoft-docs__*, mcp__al__al_symbolsearch, mcp__al__al_getdiagnostics, mcp__al__al_getpackagedependencies, al-symbols-mcp/*, context7/*, microsoft-docs/*, al/al_symbolsearch, al/al_getdiagnostics, al/al_getpackagedependencies, WebSearch, WebFetch, Skill
 model: sonnet
 color: yellow
 ---

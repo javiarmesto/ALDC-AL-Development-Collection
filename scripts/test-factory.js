@@ -606,7 +606,158 @@ test('crew: a role resolves the agent of the host that runs it; a host with no e
     assert.strictEqual(run.outcome, 'finished', run.reason);
     return Object.fromEntries(calls.map((c) => [c.role, c.agent]));
   };
-  assert.deepStrictEqual(await as('copilot'), { researcher: 'al-researcher', cutter: null, implementer: 'al-implementer', integrator: 'al-implementer', 'spec-reviewer': 'al-reviewer', validator: 'al-reviewer', reporter: null, retro: null });
+  assert.deepStrictEqual(await as('copilot'), { researcher: 'aldc:al-researcher', cutter: null, implementer: 'aldc:al-implementer', integrator: 'aldc:al-implementer', 'spec-reviewer': 'aldc:al-reviewer', validator: 'aldc:al-reviewer', reporter: null, retro: null });
   assert.strictEqual((await as('claude')).implementer, 'aldc:al-implementer');
   assert.ok(Object.values(await as('other')).every((a) => a === null));
+});
+
+// ── Copilot CLI host (phase 1). The records below have the shape Copilot CLI 1.0.124 printed offline. ──
+const jsonl = (...recs) => recs.map((r) => JSON.stringify(r)).join('\n') + '\n';
+const COPILOT_OK = (text, session = 's-1') => jsonl(
+  { type: 'session.start', data: { sessionId: session, copilotVersion: '1.0.124' } },
+  { type: 'assistant.message', data: { content: '', toolRequests: [{ name: 'create' }] } },
+  { type: 'tool.execution_complete', data: { success: true } },
+  { type: 'assistant.message_delta', ephemeral: true, data: { deltaContent: 'ignored' } },
+  { type: 'assistant.message', data: { content: text, toolRequests: [] } },
+  { type: 'result', sessionId: session, exitCode: 0, usage: { premiumRequests: 0 } });
+
+/** A delegating session: the agent's records carry its agentId, the session's own do not. */
+const COPILOT_DELEGATED = (text, agent, session = 's-1') => jsonl(
+  { type: 'session.start', data: { sessionId: session, copilotVersion: '1.0.124' } },
+  { type: 'subagent.started', agentId: 'a-1', data: { agentName: agent } },
+  { type: 'assistant.message', agentId: 'a-1', data: { content: '', toolRequests: [{ name: 'create' }] } },
+  { type: 'assistant.message', agentId: 'a-1', data: { content: text, toolRequests: [] } },
+  { type: 'subagent.completed', agentId: 'a-1', data: { agentName: agent } },
+  { type: 'assistant.message', data: { content: 'delegated', toolRequests: [] } },
+  { type: 'result', sessionId: session, exitCode: 0, usage: { premiumRequests: 0 } });
+const BRIEF = /--- brief ---\n([\s\S]*)\n--- end of brief ---/;
+
+/** A fake `copilot`: records the call, writes the usage file it was asked for, prints `stdout`. */
+function fakeCopilot(seen, { stdout = '', stderr = '', code = 0, usage = null, hang = false } = {}) {
+  const { EventEmitter } = require('node:events');
+  return (bin, args, opts) => {
+    seen.push({ bin, args, opts });
+    const child = new EventEmitter(); child.stdout = new EventEmitter(); child.stderr = new EventEmitter();
+    child.kill = () => setImmediate(() => { child.stdout.emit('data', jsonl({ type: 'abort', data: { reason: 'user_initiated' } }, { type: 'result', sessionId: 's-k', exitCode: 143 })); child.emit('close', null, 'SIGTERM'); });
+    if (hang) return child;
+    setImmediate(() => {
+      const file = args[args.indexOf('--usage-output-file') + 1];
+      if (usage) fs.writeFileSync(file, JSON.stringify(usage));
+      child.stdout.emit('data', stdout); if (stderr) child.stderr.emit('data', stderr);
+      child.emit('close', code);
+    });
+    return child;
+  };
+}
+
+test('copilot host: a role with an agent is delegated to it, and the answer is the agent\'s own', async () => {
+  const seen = [];
+  const H = require('../tools/factory/hosts/copilot');
+  const call = { role: 'implementer', agent: 'aldc:al-implementer', prompt: 'build T-01\nwith care', cwd: os.tmpdir(), project: os.tmpdir() };
+  const host = H.create({ spawn: fakeCopilot(seen, { stdout: COPILOT_DELEGATED('## T-01 Implementation Summary', 'aldc:al-implementer') }) });
+  assert.strictEqual(host.describe().mode, 'delegate');
+  const res = await host.run(call);
+  assert.ok(!seen[0].args.includes('--agent'), 'the agent is not the session');
+  assert.match(seen[0].args[1], /^Use the task tool once: start the agent `aldc:al-implementer` \(agent_type\) in sync mode,/);
+  assert.strictEqual(seen[0].args[1].match(BRIEF)[1], call.prompt, 'the brief is the role prompt, verbatim');
+  assert.deepStrictEqual({ ok: res.ok, text: res.text, error: res.error }, { ok: true, text: '## T-01 Implementation Summary', error: undefined });
+  // A configured model is named for the agent too: --model alone reaches only the delegating session.
+  await H.create({ spawn: fakeCopilot(seen, { stdout: COPILOT_DELEGATED('x', 'aldc:al-implementer') }), model: 'some-model' }).run(call);
+  assert.match(seen[1].args[1], /in sync mode with model `some-model`,/);
+  // A session that answers without delegating has not run the role, whatever it says.
+  const lazy = await H.create({ spawn: fakeCopilot(seen, { stdout: COPILOT_OK('I did it myself') }) }).run(call);
+  assert.deepStrictEqual({ ok: lazy.ok, exit: lazy.exit, text: lazy.text }, { ok: false, exit: 0, text: '' });
+  assert.match(lazy.error, /ended without delegating to aldc:al-implementer/);
+  // Another agent's answer is not this role's.
+  const other = await H.create({ spawn: fakeCopilot(seen, { stdout: COPILOT_DELEGATED('explored', 'explore') }) }).run(call);
+  assert.strictEqual(other.ok, false);
+  // A role with no agent is a plain prompt in either mode.
+  const plain = await H.create({ spawn: fakeCopilot(seen, { stdout: COPILOT_OK('Report written.') }) }).run({ ...call, agent: null });
+  assert.deepStrictEqual({ prompt: seen.at(-1).args[1], ok: plain.ok, text: plain.text }, { prompt: call.prompt, ok: true, text: 'Report written.' });
+});
+
+test('copilot host, mode agent: one copilot -p per role with the agent, the credit cap, the plugin, the deny rules and the plan folder', async () => {
+  const seen = [];
+  const H = require('../tools/factory/hosts/copilot');
+  const host = H.create({ spawn: fakeCopilot(seen, { stdout: 'a banner line\n' + COPILOT_OK('## T-01 Implementation Summary\n\n### Shared File Entries\n- none\n'), usage: { totalNanoAiu: 87_500_000_000, aiCreditsStatus: 'available' } }), pluginDirs: ['/p/aldc'], bin: 'copilot-x', mode: 'agent' });
+  assert.strictEqual(host.name, 'copilot');
+  const wt = path.join(os.tmpdir(), 'repo', '.aldc', 'worktrees', 'x'), repo = path.join(os.tmpdir(), 'repo');
+  const res = await host.run({ role: 'implementer', agent: 'aldc:al-implementer', prompt: 'build T-01', cwd: wt, project: repo, budget: 3, timeoutMs: 5000 });
+  const a = seen[0].args;
+  assert.strictEqual(seen[0].bin, 'copilot-x');
+  assert.deepStrictEqual(a.slice(0, 7), ['-p', 'build T-01', '--output-format', 'json', '--allow-all', '--no-ask-user', '--no-auto-update']);
+  assert.ok(a.includes('--deny-tool=shell(git push)') && a.includes('--deny-tool=shell(git merge)'));
+  assert.deepStrictEqual(a.slice(a.indexOf('--agent'), a.indexOf('--agent') + 2), ['--agent', 'aldc:al-implementer']);
+  assert.deepStrictEqual(a.slice(a.indexOf('--max-ai-credits'), a.indexOf('--max-ai-credits') + 2), ['--max-ai-credits', '300']);   // 3 USD
+  assert.deepStrictEqual(a.slice(a.indexOf('--plugin-dir'), a.indexOf('--plugin-dir') + 2), ['--plugin-dir', '/p/aldc']);
+  assert.deepStrictEqual(a.slice(a.indexOf('--add-dir'), a.indexOf('--add-dir') + 2), ['--add-dir', repo]);
+  assert.ok(!a.includes('--model'), 'no model is forced unless one is configured');
+  assert.strictEqual(seen[0].opts.cwd, wt);
+  assert.strictEqual(seen[0].opts.env.ALDC_GATES, 'pre-approved');
+  // The answer is the last assistant message with text; the cost is the usage file's credits in USD.
+  assert.deepStrictEqual({ ok: res.ok, exit: res.exit, cost: res.cost, session: res.session, error: res.error }, { ok: true, exit: 0, cost: 0.875, session: 's-1', error: undefined });
+  assert.match(res.text, /^## T-01 Implementation Summary/);
+  assert.ok(!fs.existsSync(a[a.indexOf('--usage-output-file') + 1]), 'the usage file is removed');
+  // The main checkout needs no --add-dir; no agent is a plain prompt; a small budget gets the CLI's floor.
+  await host.run({ role: 'reporter', agent: null, prompt: 'report', cwd: repo, project: repo, budget: 0.1 });
+  assert.ok(!seen[1].args.includes('--agent') && !seen[1].args.includes('--add-dir'));
+  assert.strictEqual(seen[1].args[seen[1].args.indexOf('--max-ai-credits') + 1], '30');
+  const m = H.create({ spawn: fakeCopilot(seen, { stdout: COPILOT_OK('x') }), model: 'some-model', deny: [] });
+  await m.run({ role: 'reporter', agent: null, prompt: 'report', cwd: repo, project: repo });
+  assert.deepStrictEqual(seen[2].args.slice(seen[2].args.indexOf('--model'), seen[2].args.indexOf('--model') + 2), ['--model', 'some-model']);
+  assert.ok(!seen[2].args.some((x) => x.startsWith('--deny-tool')) && !seen[2].args.includes('--max-ai-credits'));
+});
+
+test('copilot host: a failed, empty, killed or missing run is not ok, says why, and costs what the usage file says', async () => {
+  const H = require('../tools/factory/hosts/copilot');
+  const call = { role: 'implementer', agent: 'aldc:al-implementer', prompt: 'p', cwd: os.tmpdir(), project: os.tmpdir() };
+  // An agent the CLI does not know: exit 1, the reason on stderr, no answer.
+  let r = await H.create({ spawn: fakeCopilot([], { code: 1, stderr: 'No such agent: aldc:al-implementer\n', stdout: jsonl({ type: 'session.start', data: { sessionId: 's-2' } }, { type: 'result', sessionId: 's-2', exitCode: 1 }) }) }).run(call);
+  assert.deepStrictEqual({ ok: r.ok, exit: r.exit, text: r.text, session: r.session, cost: r.cost }, { ok: false, exit: 1, text: '', session: 's-2', cost: 0 });
+  assert.match(r.error, /No such agent/);
+  // An empty final answer: the CLI exits 1 with a session.error record.
+  r = await H.create({ spawn: fakeCopilot([], { code: 1, stdout: jsonl({ type: 'assistant.message', data: { content: '' } }, { type: 'session.error', data: { errorCode: 'empty_turn', message: 'No response was returned.' } }, { type: 'result', sessionId: 's-3', exitCode: 1 }), usage: { totalNanoAiu: 2e9 } }) }).run(call);
+  assert.deepStrictEqual({ ok: r.ok, exit: r.exit, cost: r.cost }, { ok: false, exit: 1, cost: 0.02 });
+  assert.match(r.error, /No response was returned/);
+  // The factory's timeout: the run is killed and reports 143.
+  r = await H.create({ spawn: fakeCopilot([], { hang: true }) }).run({ ...call, timeoutMs: 20 });
+  assert.deepStrictEqual({ ok: r.ok, exit: r.exit }, { ok: false, exit: 143 });
+  // No copilot on this machine.
+  const { EventEmitter } = require('node:events');
+  r = await H.create({ bin: 'nope', spawn: () => { const c = new EventEmitter(); setImmediate(() => c.emit('error', new Error('spawn nope ENOENT'))); return c; } }).run(call);
+  assert.deepStrictEqual({ ok: r.ok, exit: r.exit }, { ok: false, exit: 127 });
+  assert.match(r.error, /nope: spawn nope ENOENT/);
+  // An offline or BYOK run reports no credits: the cost is 0, not a guess.
+  assert.strictEqual(H.cost({ totalNanoAiu: 0, aiCreditsStatus: 'unavailable' }, 0.01), 0);
+  assert.strictEqual(H.cost(null, 0.01), 0);
+});
+
+test('copilot host: the factory runs end to end through it', async () => {
+  const { root, dir } = project();
+  const H = require('../tools/factory/hosts/copilot');
+  const play = script();
+  // Each fake copilot call does what the fake host's script says for that role, then prints the CLI's records.
+  const roleOf = (prompt) => (/^Research for requirement/.test(prompt) ? 'researcher' : /tickets workflow/.test(prompt) ? 'cutter' : /^You build one ticket/.test(prompt) ? 'implementer' : /^Integration step/.test(prompt) ? 'integrator' : /Validation-Report/.test(prompt) ? 'validator' : /Review-Report/.test(prompt) ? 'spec-reviewer' : /retro/i.test(prompt) && !/final report/i.test(prompt) ? 'retro' : 'reporter');
+  const seen = [];
+  const { EventEmitter } = require('node:events');
+  const spawn = (bin, args, opts) => {
+    const child = new EventEmitter(); child.stdout = new EventEmitter(); child.stderr = new EventEmitter(); child.kill = () => {};
+    const agent = (args[1].match(/^Use the task tool once: start the agent `([^`]+)`/) || [])[1] || null;
+    const prompt = agent ? args[1].match(BRIEF)[1] : args[1], role = roleOf(prompt), ticket = (prompt.match(/^id: (T-\d+)/m) || [])[1];
+    seen.push({ role, agent, cwd: opts.cwd });
+    Promise.resolve(play({ role, prompt, cwd: opts.cwd, ticket })).then((out) => {
+      for (const [rel, text] of Object.entries(out.files || {})) { const f = path.resolve(opts.cwd, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); }
+      fs.writeFileSync(args[args.indexOf('--usage-output-file') + 1], JSON.stringify({ totalNanoAiu: (out.cost || 0) * 100 * 1e9 }));
+      child.stdout.emit('data', agent ? COPILOT_DELEGATED(out.text || 'done', agent) : COPILOT_OK(out.text || 'done')); child.emit('close', 0);
+    });
+    return child;
+  };
+  const run = await F.runFactory({ project: root, req: 'demo', host: H.create({ spawn }) });
+  assert.strictEqual(run.outcome, 'finished', run.reason);
+  assert.strictEqual(run.host, 'copilot');
+  assert.deepStrictEqual([...new Set(seen.map((c) => c.role))], ['researcher', 'cutter', 'implementer', 'integrator', 'spec-reviewer', 'validator', 'reporter', 'retro']);
+  assert.ok(seen.filter((c) => c.role === 'implementer').every((c) => c.agent === 'aldc:al-implementer' && /[\\/]\.aldc[\\/]worktrees[\\/]/.test(c.cwd)));
+  assert.deepStrictEqual(T.summary(root, 'demo').done, ['T-01', 'T-02', 'T-03']);
+  assert.strictEqual(run.cost, 2.7, 'the credits each call reported add up to the run cost');
+  assert.ok(fs.existsSync(path.join(dir, 'demo-complete.md')));
 });

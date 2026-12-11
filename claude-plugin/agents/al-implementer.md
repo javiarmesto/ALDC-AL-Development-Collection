@@ -1,7 +1,7 @@
 ---
 name: al-implementer
 description: AL Implementer - Implements Business Central AL extensions from an approved spec without making architectural decisions. Mode phase (launched by al-conductor) runs one plan phase with strict TDD and returns a structured summary; mode direct (/aldc:develop) implements, builds and validates a small task in the main session. Use when you need to implement, code, debug, or fix AL code.
-tools: Read, Glob, Grep, LSP, Write, Edit, Bash, WebSearch, WebFetch, mcp__al-symbols-mcp__*, mcp__plugin_aldc_al-symbols-mcp__*, mcp__context7__*, mcp__plugin_aldc_context7__*, mcp__microsoft-docs__*, mcp__plugin_aldc_microsoft-docs__*, mcp__al__al_symbolsearch, mcp__al__al_getdiagnostics, mcp__al__al_getpackagedependencies, mcp__al__al_compile, mcp__al__al_build, mcp__al__al_downloadsymbols, Skill, AskUserQuestion
+tools: Read, Glob, Grep, LSP, Write, Edit, Bash, WebSearch, WebFetch, mcp__al-symbols-mcp__*, mcp__plugin_aldc_al-symbols-mcp__*, mcp__context7__*, mcp__plugin_aldc_context7__*, mcp__microsoft-docs__*, mcp__plugin_aldc_microsoft-docs__*, mcp__al__al_symbolsearch, mcp__al__al_getdiagnostics, mcp__al__al_getpackagedependencies, mcp__al__al_compile, mcp__al__al_build, mcp__al__al_downloadsymbols, al-symbols-mcp/*, context7/*, microsoft-docs/*, al/al_symbolsearch, al/al_getdiagnostics, al/al_getpackagedependencies, al/al_compile, al/al_build, al/al_downloadsymbols, Skill, AskUserQuestion
 model: sonnet
 color: green
 ---
