@@ -72,6 +72,12 @@ function gating(report) {
 }
 
 /** First line of a failed command's output worth reading: an error line, else the first non-empty one. */
+/** The start of a text for the run log: enough to see what a role said, not its whole answer. */
+function clip(text, max = 600) {
+  const t = String(text || '').trim();
+  return t.length > max ? t.slice(0, max) + '…' : t;
+}
+
 function firstError(output) {
   const lines = String(output || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   return (lines.find((l) => /\berror\b|cannot|not found|failed|exception/i.test(l)) || lines[0] || '').slice(0, 300);
@@ -215,7 +221,9 @@ async function runFactory(opts) {
     let res;
     try { res = await host.run({ role, agent, prompt, cwd, ticket, attempt, budget, timeoutMs: Math.min(r.timeoutMin * 60e3, timeLeft), project, req }); }
     finally { reserved -= budget; }
-    note('role', { role, agent, ticket, attempt, cwd: path.relative(project, cwd).split(path.sep).join('/') || '.', ok: res.ok, exit: res.exit, cost: res.cost, seconds: res.seconds, session: res.session });
+    note('role', { role, agent, ticket, attempt, cwd: path.relative(project, cwd).split(path.sep).join('/') || '.', ok: res.ok, exit: res.exit, cost: res.cost, seconds: res.seconds, session: res.session,
+      // 6.0.6: a failed role says why in the log; before, only its exit code was kept.
+      ...(res.ok ? {} : { error: clip(res.error) || 'no error text, and no answer' }) });
     return res;
   }
   function shell(kind, command) {
@@ -362,7 +370,9 @@ async function runFactory(opts) {
         try { r = res.ok ? I.integrateTicket(project, req, t.data.id, wt) : { status: 'failed', problems: [`the implementer exited ${res.exit}`] }; }
         catch (e) { r = { status: 'failed', problems: [`integrate.js: ${e.message}`] }; }   // a tool failure costs this ticket a try, not the run
         if (r.leftover) note('leftover', { ticket: t.data.id, worktree: r.leftover });
-        note('integrate', { ticket: t.data.id, status: r.status, problems: r.problems, conflicts: r.conflicts });
+        // 6.0.6: an implementer that left nothing to integrate said why; keep its words.
+        const said = r.status === 'empty' ? clip(res.text) : '';
+        note('integrate', { ticket: t.data.id, status: r.status, problems: r.problems, conflicts: r.conflicts, ...(said ? { answer: said } : {}) });
         if (r.status === 'merged') {
           const entries = sharedEntries(res.text);
           fs.writeFileSync(sharedFile(t.data.id), JSON.stringify(entries, null, 2) + '\n');
@@ -382,7 +392,7 @@ async function runFactory(opts) {
         const repeated = refusal && refusals[t.data.id] && JSON.stringify(refusal) === JSON.stringify(refusals[t.data.id]);
         refusals[t.data.id] = refusal;
         if (repeated || tries[t.data.id] > caps.retries) {
-          result(t, `# ${t.data.id} result: ${t.data.title}\n\n**Status:** blocked · **Date:** ${new Date().toISOString()}\n\n${repeated ? `The integration guard refused ${tries[t.data.id]} attempts with the same problems; another try would repeat it. Fix the ticket (object_ids, Objects table) and run the factory again` : `Integration failed ${tries[t.data.id]} times`}: ${(r.problems || r.conflicts || [r.status]).join('; ')}\n`);
+          result(t, `# ${t.data.id} result: ${t.data.title}\n\n**Status:** blocked · **Date:** ${new Date().toISOString()}\n\n${repeated ? `The integration guard refused ${tries[t.data.id]} attempts with the same problems; another try would repeat it. Fix the ticket (object_ids, Objects table) and run the factory again` : `Integration failed ${tries[t.data.id]} times`}: ${(r.problems || r.conflicts || [r.status]).join('; ')}\n${said ? `\nThe implementer's last answer began:\n\n${said.split('\n').map((l) => `> ${l}`).join('\n')}\n` : ''}`);
           setStatus(t.data.id, 'blocked');
           if (repeated) note('blocked', { ticket: t.data.id, reason: 'the same integration refusal twice' });
         } else setStatus(t.data.id, 'ready');
@@ -495,4 +505,4 @@ async function main(argv) {
 }
 
 if (require.main === module) main(process.argv).then((code) => { process.exitCode = code; });
-module.exports = { signoff, firstError, nativePaths, certifiedSpend, certifiedCommand, runFactory, sharedEntries, reviewReport, validationReport, gating, Blocked, main };
+module.exports = { signoff, clip, firstError, nativePaths, certifiedSpend, certifiedCommand, runFactory, sharedEntries, reviewReport, validationReport, gating, Blocked, main };

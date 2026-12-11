@@ -2,7 +2,7 @@
 // ALDC factory host adapter for tests: no model. A script decides what each role does.
 //
 // The script is a module (path in ALDC_FAKE_SCRIPT, or passed as options.script) that exports
-//   (call) => ({ files?: { "<path relative to cwd>": "<text>" }, text?, cost?, exit?, delayMs? })
+//   (call) => ({ files?: { "<path relative to cwd>": "<text>" }, text?, cost?, exit?, error?, delayMs? })
 // where call = { role, agent, prompt, cwd, ticket, attempt }. files are written into cwd before
 // the step returns, so a fake implementer can drop AL files into its worktree and a fake
 // researcher can write research.md. Every call is appended to options.calls when given.
@@ -26,7 +26,7 @@ function create(options = {}) {
         fs.writeFileSync(file, text);
       }
       const exit = out.exit ?? 0;
-      return { ok: exit === 0, exit, cost: out.cost ?? 0, seconds: (Date.now() - started) / 1000, text: out.text || '', session: `fake-${calls.length}` };
+      return { ok: exit === 0, exit, cost: out.cost ?? 0, seconds: (Date.now() - started) / 1000, text: out.text || '', session: `fake-${calls.length}`, ...(out.error ? { error: out.error } : {}) };
     },
   };
 }

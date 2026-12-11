@@ -1,5 +1,35 @@
 # ALDC Changelog
 
+## [Claude Code plugin 6.0.6] - 2026-12-11
+
+Two defects found by the first run of the factory on Copilot CLI on Windows with GitHub's models (Copilot CLI 1.0.125). `aldc` and `aldc-extras` move to 6.0.6. On Claude Code the agents get the same tools as before (checked with Claude Code 2.1.345 against a stub endpoint for the implementer, the conductor and triage).
+
+### Fixed
+- **On Copilot CLI on Windows an agent that lists `Bash` had no shell.** There the shell tool is `powershell`, and `Bash` names nothing. The implementer could not create a folder, compile or run anything: it wrote no file, said so, exited 0, and the factory blocked both tickets after three empty tries each. A probe on that machine gave `powershell` for `execute`, `shell` and `powershell`, and no shell for `Bash`; on Linux `Bash`, `execute` and `shell` give `bash` and `powershell` gives nothing. The agents with a shell (implementer, conductor, triage; agent builder and presales in `aldc-extras`) now list `execute` next to `Bash`. Not yet run again on Windows with this change.
+- **The BCQuality notice of SessionStart failed where there is no `bash`.** It was a shell script (`bash …/precondition_hook.sh`); Copilot CLI on Windows runs hooks in PowerShell and reported `"bash" is not recognized`. It is now `hooks/bcquality-notice.js`, with the same words. Every hook of both plugins is a Node command, and a test keeps it so.
+- **A failed role left no reason in `factory-run.json`.** Only `ok: false` and the exit code were kept, so a run blocked by a wrong model name read "the researcher returned nothing to persist" and nothing else. A failed role step now carries its `error`.
+- **An implementer that left nothing to integrate was not quoted.** The integration step recorded `empty` and discarded what the agent had said. Its answer (the first 600 characters) is now in the `integrate` step and in the ticket's result file when the ticket ends blocked.
+
+### Measured on Windows (Copilot CLI 1.0.125, GitHub's models, a project with no AL app yet)
+- The adapter started the CLI. Research, the cut and the retro ran; the session delegated to `aldc:al-researcher` and `aldc:al-implementer` as told.
+- An agent's `model: sonnet` resolved to `claude-sonnet-5.5` (`modelSelectionSource: agent_definition_default`).
+- The usage file reports credits: the run cost 1.19 USD at 0.01 USD per credit, each implementer try 0.10 to 0.15.
+- A literal placeholder in `ALDC_FACTORY_MODEL` made the first role fail in 26 seconds at no cost.
+- Still open: a complete run on Windows, the compile gate with a real `alc` (the test project had no `app.json`), and the credit cap.
+
+### En castellano
+
+Dos defectos encontrados en la primera ejecución de la fábrica con Copilot CLI en Windows y los modelos de GitHub. `aldc` y `aldc-extras` pasan a la 6.0.6. En Claude Code los agentes reciben las mismas herramientas que antes.
+
+**Corregido**
+- **En Copilot CLI sobre Windows un agente que declara `Bash` se quedaba sin terminal.** Allí la herramienta se llama `powershell`. El implementador no podía crear carpetas ni compilar: no escribía nada, lo decía y terminaba bien, y la fábrica bloqueaba los tickets tras tres intentos vacíos. Los agentes con terminal declaran ahora también `execute`, que esa CLI convierte en `powershell` en Windows y en `bash` en el resto (medido en las dos plataformas). Falta repetir la ejecución en Windows con el cambio.
+- **El aviso de BCQuality del inicio de sesión fallaba donde no hay `bash`.** Era un script de shell; ahora es `hooks/bcquality-notice.js`. Todos los hooks de los dos plugins son comandos de Node.
+- **Un rol que fallaba no dejaba el motivo en `factory-run.json`**, y **la respuesta de un implementador que no dejaba cambios se perdía**. Ahora se guardan el `error` del rol y el principio de esa respuesta.
+
+**Medido en Windows**
+- La CLI arranca, la sesión delega en los agentes `aldc:`, el `sonnet` de los agentes se resuelve a `claude-sonnet-5.5` y el coste se registra (1,19 USD en la ejecución).
+- Pendiente: una ejecución completa en Windows, la puerta de compilación con un `alc` real y el tope de créditos.
+
 ## [Claude Code plugin 6.0.5] - 2026-12-11
 
 Copilot port: a host-neutral factory core (phase 0) and a Copilot CLI host (phase 1), as a preview. `aldc` and `aldc-extras` move to 6.0.5.

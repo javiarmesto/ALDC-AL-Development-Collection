@@ -549,11 +549,11 @@ test('5.4.0: aldc-extras holds the moved roles, depends on aldc and both plugins
   assert.ok(!fs.existsSync(path.join(EXTRAS, 'rules')), 'extras ships no copy of the core rules');
   const manifest = JSON.parse(fs.readFileSync(path.join(EXTRAS, '.claude-plugin', 'plugin.json'), 'utf8'));
   assert.strictEqual(manifest.name, 'aldc-extras');
-  assert.strictEqual(manifest.version, '6.0.5');
+  assert.strictEqual(manifest.version, '6.0.6');
   // 6.0.1: no version ranges. A range resolves only against <plugin>--v<version> git tags, which none of these repositories has.
   assert.deepStrictEqual(manifest.dependencies, [{ name: 'aldc' }]);
   const coreManifest = JSON.parse(fs.readFileSync(path.join(PLUGIN, '.claude-plugin', 'plugin.json'), 'utf8'));
-  assert.strictEqual(coreManifest.version, '6.0.5');
+  assert.strictEqual(coreManifest.version, '6.0.6');
   assert.ok(coreManifest.dependencies.every((d) => d.version === undefined), 'no version ranges in the core dependencies');
   // The root marketplace is repository-only; the npm package does not ship it.
   const rootMarket = path.resolve(PLUGIN, '..', '.claude-plugin', 'marketplace.json');
@@ -563,9 +563,9 @@ test('5.4.0: aldc-extras holds the moved roles, depends on aldc and both plugins
     assert.deepStrictEqual(market.plugins.map((p) => p.name).sort(), ['aldc', 'aldc-extras', 'aldc-verify']);
     assert.strictEqual(entry('aldc').source, './claude-plugin');
     assert.strictEqual(entry('aldc-extras').source, './claude-plugin-extras');
-    for (const n of ['aldc', 'aldc-extras']) assert.strictEqual(entry(n).version, '6.0.5', n + ' version');
+    for (const n of ['aldc', 'aldc-extras']) assert.strictEqual(entry(n).version, '6.0.6', n + ' version');
   }
-  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(PLUGIN, '.claude-plugin', 'marketplace.json'), 'utf8')).plugins[0].version, '6.0.5');
+  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(PLUGIN, '.claude-plugin', 'marketplace.json'), 'utf8')).plugins[0].version, '6.0.6');
 });
 
 test('5.4.0: core and extras name only files they ship; extras reach the core through <aldc-root>', () => {
@@ -866,4 +866,35 @@ test('Copilot CLI: every MCP tool an agent lists has the name that host gives it
   }
   // A read-only agent stays read-only under both vocabularies.
   assert.doesNotMatch(front(path.join(AGENTS_DIR, 'al-reviewer.md')).data.tools, /al\/al_(compile|build|downloadsymbols)/);
+});
+
+// Seen on Copilot CLI 1.0.125 on Windows: `Bash` gave the agent no shell (there the shell tool is
+// `powershell`), while `execute` gave `powershell` there and `bash` on Linux. And hooks run in
+// PowerShell, where `bash` is not a command.
+test('Copilot CLI on Windows: an agent with a shell also lists execute, and no hook needs bash', () => {
+  for (const dir of [AGENTS_DIR, path.join(EXTRAS, 'agents')]) for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.md'))) {
+    const tools = front(path.join(dir, file)).data.tools.split(',').map((t) => t.trim());
+    assert.strictEqual(tools.includes('execute'), tools.includes('Bash'), `${file}: Bash and execute go together`);
+  }
+  assert.ok(front(path.join(AGENTS_DIR, 'al-implementer.md')).data.tools.split(',').map((t) => t.trim()).includes('execute'));
+  for (const dir of [HOOKS, path.resolve(HOOKS, '..', '..', 'claude-plugin-extras', 'hooks')]) {
+    const file = path.join(dir, 'hooks.json');
+    if (!fs.existsSync(file)) continue;
+    const commands = Object.values(JSON.parse(fs.readFileSync(file, 'utf8')).hooks).flat().flatMap((h) => h.hooks.map((c) => c.command));
+    for (const c of commands) assert.match(c, /^node "\$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/[\w-]+\.js"$/, `${file}: ${c}`);
+  }
+});
+
+test('bcquality-notice: the notice of the old bash hook, from Node, only in a project with aldc.yaml', () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'aldc-notice-'));
+  assert.strictEqual(run('bcquality-notice.js', { cwd, session_id: sid() }), null);
+  fs.writeFileSync(path.join(cwd, 'aldc.yaml'), 'external: {bcquality: {enabled: auto}}\n');
+  const out = run('bcquality-notice.js', { cwd, session_id: sid() });
+  assert.strictEqual(out.hookSpecificOutput.hookEventName, 'SessionStart');
+  assert.match(out.hookSpecificOutput.additionalContext, /has not probed any provider/);
+  assert.strictEqual(out.additionalContext, undefined, 'Claude Code reads hookSpecificOutput');
+  // The same words as the shell notice the other surfaces still ship.
+  const sh = fs.readFileSync(path.resolve(HOOKS, '..', 'tools', 'bcquality', 'precondition_hook.sh'), 'utf8');
+  assert.ok(sh.includes(out.hookSpecificOutput.additionalContext));
+  assert.strictEqual(run('bcquality-notice.js', { cwd, session_id: sid() }, { COPILOT_CLI: '1' }).additionalContext, out.hookSpecificOutput.additionalContext);
 });

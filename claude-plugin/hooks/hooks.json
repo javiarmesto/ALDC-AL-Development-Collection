@@ -10,8 +10,8 @@
           },
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/tools/bcquality/precondition_hook.sh\" SessionStart",
-            "timeout": 15
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/bcquality-notice.js\"",
+            "timeout": 5
           }
         ]
       }
