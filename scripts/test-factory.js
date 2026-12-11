@@ -224,6 +224,28 @@ test('6.0.4 (H5): the same integration refusal twice blocks the ticket at once; 
   assert.match(fs.readFileSync(path.join(root, '.github', 'plans', 'demo', 'tickets', 'T-03.result.md'), 'utf8'), /same problems/);
 });
 
+test('6.0.6: the log keeps why a role failed and what an implementer that left nothing said', async () => {
+  // Seen on Copilot CLI on Windows: the implementer had no shell, wrote nothing, said so and exited 0.
+  const { root } = project();
+  const said = 'I wrote nothing for T-03. No tool I have can create a directory.';
+  const { run } = await factory(root, script((c) => (c.role === 'implementer' && c.ticket === 'T-03' ? { text: said } : null)));
+  assert.strictEqual(run.outcome, 'blocked');
+  assert.match(run.reason, /blocked tickets: T-03/);
+  const tries = run.steps.filter((x) => x.kind === 'integrate' && x.ticket === 'T-03');
+  assert.deepStrictEqual(tries.map((x) => x.status), ['empty', 'empty', 'empty']);
+  assert.ok(tries.every((x) => x.answer === said), 'each empty integration carries the answer');
+  assert.ok(run.steps.filter((x) => x.kind === 'integrate' && x.status === 'merged').every((x) => !('answer' in x)), 'a merged ticket does not');
+  assert.match(fs.readFileSync(path.join(root, '.github', 'plans', 'demo', 'tickets', 'T-03.result.md'), 'utf8'), /Integration failed 3 times[\s\S]*The implementer's last answer began:\n\n> I wrote nothing for T-03\./);
+  // A long answer is cut.
+  assert.strictEqual(F.clip('x'.repeat(700)).length, 601);
+  // A role that fails: its error is in the log, or the log says there was none.
+  const failed = async (out) => (await factory(project().root, script((c) => (c.role === 'researcher' ? out : null)))).run.steps.find((x) => x.kind === 'role' && x.role === 'researcher');
+  const named = await failed({ exit: 1, error: 'Model "nope" is not available.' });
+  assert.deepStrictEqual({ ok: named.ok, exit: named.exit, error: named.error }, { ok: false, exit: 1, error: 'Model "nope" is not available.' });
+  assert.strictEqual((await failed({ exit: 1 })).error, 'no error text, and no answer');
+  assert.ok(!('error' in run.steps.find((x) => x.kind === 'role' && x.role === 'researcher')), 'a role that worked has no error');
+});
+
 test('the budget cap stops the run with blocked.md, and a new run resumes without redoing research or the cut', async () => {
   const { root, dir } = project();
   const first = await factory(root, script(), { caps: { budgetUsd: 0.9 } });

@@ -4,10 +4,10 @@
   "generator": "maintained claude surface (see claude-plugin-extras/README.md)",
   "sources": {},
   "outputs": {
-    ".claude-plugin/plugin.json": "f7986ff790cc892e73947797822a8240b656a4f61f0f076090b5b345f35e60ba",
+    ".claude-plugin/plugin.json": "3505288d61bd1c2cea78e35c602ace436a23bba3821ab7df78fb4961cb8f0d2c",
     "README.md": "b55b85753d1c7d2562621dda29fa75ecaf17585ee5bfd9de261c31337611c7c2",
-    "agents/al-agent-builder.md": "aef6e85032e5b1c837b36dc5c1d9d58831581ffc51f91b772975bf6cb36d73f6",
-    "agents/al-presales.md": "0363a1e034dd23d3cd3073e44b668d99bd86ff9646913828afe4b8c1c11c5b98",
+    "agents/al-agent-builder.md": "9e4ef2998fe380b522ee7b08e0f06bc9ec013a8672bcb96452753ad3c980c225",
+    "agents/al-presales.md": "22b45b45f03613d68ca8cb54a32632e913300751db51f2c0e4a25633c8d14f0b",
     "docs/claude-runtime.md": "fc91395a49b00afc47555e92f3b4417ac00c26a4035cf9ae60f67c9b1d4e7683",
     "hooks/core-root.js": "f2c0854d26beef470001be788483b0018722e0dd97f7b95ccb5e29d12b1983fa",
     "hooks/hooks.json": "b9fd24e9226f9fdab9557deeb467d3955770210b64382d4d7db4ca8bbcb152f5",

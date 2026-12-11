@@ -1,7 +1,7 @@
 ---
 name: al-conductor
 description: AL Conductor Agent - Orchestrates Research → Tickets → parallel Implementation → Integration → Final review for AL Development. Enforces TDD and quality gates for Business Central extensions. Use when you need structured TDD orchestration with research, implementation and review subagents.
-tools: Read, Glob, Grep, Write, Edit, Bash, Task, Agent, WebSearch, WebFetch, Skill, AskUserQuestion, TodoWrite
+tools: Read, Glob, Grep, Write, Edit, Bash, execute, Task, Agent, WebSearch, WebFetch, Skill, AskUserQuestion, TodoWrite
 color: purple
 ---
 

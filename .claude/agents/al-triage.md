@@ -1,7 +1,7 @@
 ---
 name: al-triage
 description: 'Reactive support for EXISTING Business Central AL code — reproduce, localize, root-cause, and recommend a minimal fix for bugs, regressions, and incidents. Read-only on code: produces a diagnosis and hands the fix to @al-implementer. The dynamic counterpart to the static audit (/aldc:audit). Use when you start from a symptom ("this throws", "this is slow", "broke after the last change").'
-tools: Read, Glob, Grep, LSP, Bash, Write, Task, mcp__al-symbols-mcp__*, mcp__plugin_aldc_al-symbols-mcp__*, mcp__context7__*, mcp__plugin_aldc_context7__*, mcp__microsoft-docs__*, mcp__plugin_aldc_microsoft-docs__*, mcp__al__al_symbolsearch, mcp__al__al_getdiagnostics, mcp__al__al_getpackagedependencies, mcp__bc-profiling__*, mcp__bc-snapshot__*, al-symbols-mcp/*, context7/*, microsoft-docs/*, al/al_symbolsearch, al/al_getdiagnostics, al/al_getpackagedependencies, bc-profiling/*, bc-snapshot/*, Skill, AskUserQuestion
+tools: Read, Glob, Grep, LSP, Bash, execute, Write, Task, mcp__al-symbols-mcp__*, mcp__plugin_aldc_al-symbols-mcp__*, mcp__context7__*, mcp__plugin_aldc_context7__*, mcp__microsoft-docs__*, mcp__plugin_aldc_microsoft-docs__*, mcp__al__al_symbolsearch, mcp__al__al_getdiagnostics, mcp__al__al_getpackagedependencies, mcp__bc-profiling__*, mcp__bc-snapshot__*, al-symbols-mcp/*, context7/*, microsoft-docs/*, al/al_symbolsearch, al/al_getdiagnostics, al/al_getpackagedependencies, bc-profiling/*, bc-snapshot/*, Skill, AskUserQuestion
 model: sonnet
 color: orange
 ---
