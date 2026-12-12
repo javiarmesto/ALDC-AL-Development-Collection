@@ -281,14 +281,14 @@ test('6.0.8: the reviewer gets the diff and what the runner built, the log names
 
 test('6.0.7: shared-file entries are read from an earlier answer when the last one has none, and a ticket left without them is logged', () => {
   const summary = '## T-02 Implementation Summary\n\n### Shared File Entries\n- src/Security/BRIUser.PermissionSet.al: page "BRI Add Comment" = X\n\n### Issues / Notes\n- none\n';
-  assert.deepStrictEqual(F.sharedFrom({ text: summary }), { entries: [{ file: 'src/Security/BRIUser.PermissionSet.al', line: 'page "BRI Add Comment" = X' }], section: true, earlier: false });
+  assert.deepStrictEqual(F.sharedFrom({ text: summary }), { entries: [{ file: 'src/Security/BRIUser.PermissionSet.al', line: 'page "BRI Add Comment" = X' }], section: true, earlier: false, said: '- src/Security/BRIUser.PermissionSet.al: page "BRI Add Comment" = X' });
   const late = F.sharedFrom({ text: 'Fixed the error; it compiles now.', answers: ['Working on it.', summary, 'Fixed the error; it compiles now.'] });
   assert.strictEqual(late.entries.length, 1); assert.strictEqual(late.earlier, true); assert.strictEqual(late.section, true);
-  assert.deepStrictEqual(F.sharedFrom({ text: 'Done. The permission lines are to apply at integration.' }), { entries: [], section: false, earlier: false });
-  assert.deepStrictEqual(F.sharedFrom({ text: '### Shared File Entries\n- none\n' }), { entries: [], section: true, earlier: false });
+  assert.deepStrictEqual(F.sharedFrom({ text: 'Done. The permission lines are to apply at integration.' }), { entries: [], section: false, earlier: false, said: null });
+  assert.deepStrictEqual(F.sharedFrom({ text: '### Shared File Entries\n- none\n' }), { entries: [], section: true, earlier: false, said: '- none' });
   const src = fs.readFileSync(path.join(__dirname, '..', 'tools', 'factory', 'factory.js'), 'utf8');
   assert.match(src, /note\('shared', \{ ticket: t\.data\.id/);
-  assert.match(src, /none named by the implementer, though the ticket lists shared files/);
+  assert.match(src, /none the runner could read from the implementer/);
   const C = require('../tools/factory/hosts/copilot');
   const recs = [
     { type: 'subagent.completed', agentId: 'a1', data: { agentName: 'aldc:al-implementer' } },
@@ -370,7 +370,7 @@ test('a red build goes to one integrator fix; gating review findings get one cor
     return null;
   });
   const check = path.join(root, 'check.js');
-  fs.writeFileSync(check, `process.exit(require('fs').existsSync(${JSON.stringify(flag)}) ? 0 : 1)`);
+  fs.writeFileSync(check, `const fs = require('fs'); process.exit(!fs.existsSync('App/src/T-01.Codeunit.al') || fs.existsSync(${JSON.stringify(flag)}) ? 0 : 1)`);
   const verify = `node "${check}"`;
   const { run, calls } = await factory(root, s, { verify });
   assert.strictEqual(run.outcome, 'finished', run.reason);
@@ -547,7 +547,7 @@ test('6.0.3: a worktree or a folder outside git stops the run before any role sp
 test('6.0.3: a wave that stays red is kept as a wip commit marked red, with the first error line of verify', async () => {
   const { root } = project();
   const check = path.join(root, 'check.js');
-  fs.writeFileSync(check, `console.log('compiling'); console.error('App/src/T-01.Codeunit.al(3,5): error AL0118: The name "Foo" does not exist'); process.exit(1)`);
+  fs.writeFileSync(check, `if (!require('fs').existsSync('App/src/T-01.Codeunit.al')) process.exit(0); console.log('compiling'); console.error('App/src/T-01.Codeunit.al(3,5): error AL0118: The name "Foo" does not exist'); process.exit(1)`);
   const crew = { ...JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'tools', 'factory', 'crew.json'), 'utf8')), caps: { budgetUsd: 15, hours: 2, retries: 0 } };
   const { run, calls } = await factory(root, script(), { verify: `node "${check}"`, crew });
   assert.strictEqual(run.outcome, 'blocked');
@@ -555,7 +555,8 @@ test('6.0.3: a wave that stays red is kept as a wip commit marked red, with the 
   assert.match(git(root, 'log', '-1', '--format=%s'), /^wip\(demo\): integrate T-01, T-02, T-03, build red \(blocked\)$/);
   const commit = run.steps.find((s) => s.kind === 'commit');
   assert.strictEqual(commit.red, true);
-  const v = run.steps.find((s) => s.kind === 'verify');
+  const v = run.steps.filter((s) => s.kind === 'verify').at(-1);
+  assert.strictEqual(run.steps.find((s) => s.kind === 'verify').stage, 'before any change');
   assert.strictEqual(v.result, 'fail');
   assert.match(v.error, /error AL0118/);
   // Permission entries are exact AL with the criteria's letters, and the integrator checks them.
@@ -591,10 +592,10 @@ test('6.0.4: a Validation-Report whose title sits inside the JSON block is read,
 test('6.0.4: the first error line comes from the whole output, not the 6,000-character tail', async () => {
   const { root } = project();
   const check = path.join(root, 'check.js');
-  fs.writeFileSync(check, `console.log('App/src/T-01.Codeunit.al(3,5): error AL0118: The name "Foo" does not exist'); console.log('warning line '.repeat(1000)); process.exit(1)`);
+  fs.writeFileSync(check, `if (!require('fs').existsSync('App/src/T-01.Codeunit.al')) process.exit(0); console.log('App/src/T-01.Codeunit.al(3,5): error AL0118: The name "Foo" does not exist'); console.log('warning line '.repeat(1000)); process.exit(1)`);
   const crew = { ...JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'tools', 'factory', 'crew.json'), 'utf8')), caps: { budgetUsd: 15, hours: 2, retries: 0 } };
   const { run } = await factory(root, script(), { verify: `node "${check}"`, crew });
-  const v = run.steps.find((s) => s.kind === 'verify');
+  const v = run.steps.filter((s) => s.kind === 'verify').at(-1);
   assert.match(v.error, /error AL0118/);
 });
 
@@ -705,6 +706,156 @@ test('work.dir: project aldc.yaml and ALDC_WORK_DIR move the worktrees; the fold
   process.env.ALDC_WORK_DIR = '.run';
   try { assert.deepStrictEqual(L.workDir(root), { dir: '.run', source: 'ALDC_WORK_DIR' }); assert.strictEqual(I.worktreesRoot(root), path.join(root, '.run', 'worktrees')); }
   finally { delete process.env.ALDC_WORK_DIR; }
+});
+
+// ── 6.0.9: third run of cronus-042 on Copilot CLI (Windows) ──────────────────────────────────────
+const CREW0 = () => ({ ...JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'tools', 'factory', 'crew.json'), 'utf8')), caps: { budgetUsd: 15, hours: 2, retries: 2 } });
+const MISSING = `node:internal/modules/cjs/loader:1228\n  throw err;\n  ^\n\nError: Cannot find module 'C:\\scripts\\al-verify.js'\n`;
+
+test('6.0.9: a verify command that cannot run stops the run before any role, and a red build before any change does too', async () => {
+  assert.strictEqual(F.cannotRun(1, MISSING), "Error: Cannot find module 'C:\\scripts\\al-verify.js'");
+  assert.match(F.cannotRun(9009, "'nod' is not recognized as an internal or external command,\noperable program or batch file."), /not recognized/);
+  assert.match(F.cannotRun(127, 'sh: 1: nod: not found'), /not found/);
+  assert.strictEqual(F.cannotRun(1, 'App/src/A.al(3,5): error AL0118: The name "Foo" does not exist'), null);
+  assert.strictEqual(F.cannotRun(1, 'Cannot find module mentioned\nApp/src/A.al(3,5): error AL0118: x'), null);   // the compiler ran
+  assert.strictEqual(F.cannotRun(1, '2 tests failed'), null);
+  const a = project();
+  const gone = await factory(a.root, script(), { verify: `node "${path.join(a.root, 'no-such-script.js')}" --l1`, crew: CREW0() });
+  assert.strictEqual(gone.run.outcome, 'blocked');
+  assert.match(gone.run.reason, /^the verify command could not run: .*Cannot find module/);
+  assert.match(gone.run.reason, /No fixer was sent: correct the command \(--verify\)/);
+  assert.deepStrictEqual(gone.calls.filter((c) => c.role !== 'retro'), [], 'no role was paid for');
+  const v = gone.run.steps.find((s) => s.kind === 'verify');
+  assert.strictEqual(v.result, 'cannot-run'); assert.strictEqual(v.stage, 'before any change');
+  const b = project();
+  fs.writeFileSync(path.join(b.root, 'red.js'), `console.error('App/src/Old.al(1,1): error AL0104: Syntax error'); process.exit(1)`);
+  const red = await factory(b.root, script(), { verify: `node "${path.join(b.root, 'red.js')}"`, crew: CREW0() });
+  assert.strictEqual(red.run.outcome, 'blocked');
+  assert.match(red.run.reason, /^the build is red before the factory changes anything: .*error AL0104/);
+  assert.deepStrictEqual(red.calls.filter((c) => c.role !== 'retro'), []);
+});
+
+test('6.0.9: a command that stops running after the merge costs no fixer; the tickets stay in progress and the next run resumes at the build', async () => {
+  const { root, dir } = project();
+  const check = path.join(root, 'check.js');
+  // Runs on the untouched checkout; once the tickets are merged it fails as a missing script does.
+  fs.writeFileSync(check, `if (!require('fs').existsSync('App/src/T-01.Codeunit.al')) process.exit(0); console.error(${JSON.stringify(MISSING)}); process.exit(1)`);
+  const first = await factory(root, script(), { verify: `node "${check}"`, crew: CREW0() });
+  assert.strictEqual(first.run.outcome, 'blocked');
+  assert.match(first.run.reason, /the verify command could not run: Error: Cannot find module/);
+  assert.match(first.run.reason, /the merged tickets stay in progress, and the next run resumes at the build/);
+  assert.strictEqual(first.calls.filter((c) => c.role === 'integrator' && /Fix this/.test(c.prompt)).length, 0, 'no fixer for a command that cannot run');
+  assert.deepStrictEqual(T.summary(root, 'demo').in_progress, ['T-01', 'T-02', 'T-03']);
+  assert.match(git(root, 'log', '-1', '--format=%s'), /^wip\(demo\): wave 1, build not checked$/);
+  assert.match(fs.readFileSync(path.join(dir, 'blocked.md'), 'utf8'), /in progress T-01, T-02, T-03; blocked none/);
+  fs.writeFileSync(check, 'process.exit(0)');
+  const second = await factory(root, script(), { verify: `node "${check}"`, crew: CREW0() });
+  assert.strictEqual(second.run.outcome, 'finished', second.run.reason);
+  assert.deepStrictEqual(second.run.steps.find((s) => s.kind === 'resume').merged, ['T-01', 'T-02', 'T-03']);
+  assert.strictEqual(second.calls.filter((c) => c.role === 'implementer').length, 0, 'nothing is built twice');
+  assert.ok(!second.run.steps.some((s) => s.kind === 'verify' && s.stage), 'the check before any change is for a first run');
+  assert.deepStrictEqual(T.summary(root, 'demo').done, ['T-01', 'T-02', 'T-03']);
+});
+
+test('6.0.9: tickets blocked by a red build after their merge are checked again by the next run', async () => {
+  const { root, dir } = project();
+  const check = path.join(root, 'check.js');
+  fs.writeFileSync(check, `if (!require('fs').existsSync('App/src/T-01.Codeunit.al')) process.exit(0); console.error('App/src/T-01.Codeunit.al(3,5): error AL0118: The name "Foo" does not exist'); process.exit(1)`);
+  const crew = { ...CREW0(), caps: { budgetUsd: 15, hours: 2, retries: 0 } };
+  const first = await factory(root, script(), { verify: `node "${check}"`, crew });
+  assert.strictEqual(first.run.outcome, 'blocked');
+  assert.deepStrictEqual(T.summary(root, 'demo').blocked, ['T-01', 'T-02', 'T-03']);
+  // The cause is fixed (here: the command); before 6.0.9 the next run stopped at "blocked tickets".
+  fs.writeFileSync(check, 'process.exit(0)');
+  const second = await factory(root, script(), { verify: `node "${check}"`, crew });
+  assert.strictEqual(second.run.outcome, 'finished', second.run.reason);
+  assert.deepStrictEqual(second.run.steps.find((s) => s.kind === 'resume').recheck, ['T-01', 'T-02', 'T-03']);
+  assert.strictEqual(second.calls.filter((c) => c.role === 'implementer').length, 0);
+  assert.match(fs.readFileSync(path.join(dir, 'tickets', 'T-01.result.md'), 'utf8'), /\*\*Status:\*\* done .* \*\*Wave:\*\* resumed/);
+});
+
+test('6.0.9: shared-file entries are read in the shapes implementers write them', () => {
+  const U = 'src/Security/BRIUser.PermissionSet.al', A = 'src/Security/BRIAdmin.PermissionSet.al', L = 'page "BRI Add Comment" = X;';
+  const both = [{ file: U, line: L }, { file: A, line: L }];
+  const S = (body) => `## T-02 Implementation Summary\n\n### Shared File Entries\n${body}\n\n### Issues / Notes\n- none: really\n`;
+  assert.deepStrictEqual(F.sharedEntries(S(`- ${U}: ${L}\n- ${A}: ${L}`)), both);
+  assert.deepStrictEqual(F.sharedEntries(S(`- \`${U}\` (permissionset 50923 "BRI-USER"): \`${L}\`\n- **${A}** (50922): \`${L}\``)), both);
+  assert.deepStrictEqual(F.sharedEntries(S(`- \`${U}\`:\n  - \`${L}\`\n- \`${A}\`\n  - ${L}`)), both);
+  assert.deepStrictEqual(F.sharedEntries(S(`\`${U}\`:\n\`\`\`al\n${L}\n\`\`\`\n\`\`\`al\n// ${A}\n${L}\n\`\`\``)), both);
+  assert.deepStrictEqual(F.sharedEntries(S(`| File | Line |\n|---|---|\n| \`${U}\` | \`${L}\` |\n| ${A} | ${L} |`)), both);
+  assert.deepStrictEqual(F.sharedEntries(S(`- ${U}: ${L}\r\n- ${A}: ${L}`).replace(/\n/g, '\r\n')), both);
+  assert.deepStrictEqual(F.sharedEntries(S('- none')), []);
+  assert.deepStrictEqual(F.sharedEntries(S('Both permission sets need execute on the new page.')), []);
+  assert.strictEqual(F.sharedSection(S('Both permission sets need execute on the new page.')), 'Both permission sets need execute on the new page.');
+  assert.strictEqual(F.sharedSection('Done.'), null);
+  // A path into the worktree, or an absolute one, is the ticket's own shared file.
+  assert.strictEqual(F.declaredName('C:\\work\\P\\.claude\\worktrees\\factory-T-02-1\\src\\Security\\BRIUser.PermissionSet.al', [A, U]), U);
+  assert.strictEqual(F.declaredName('./' + A, [A, U]), A);
+  assert.strictEqual(F.declaredName('App/Other.al', [A, U]), 'App/Other.al');
+});
+
+test('6.0.9: a ticket that lists shared files and gives no readable entry is handed to the integration step with its ticket', async () => {
+  const { root, dir } = project();
+  const prose = '## T-02 Implementation Summary\n\n### Shared File Entries\nThe permission set needs execute on the new codeunit; I did not touch it.\n\n### Issues / Notes\n- none\n';
+  const { run, calls } = await factory(root, script((c) => (c.role === 'implementer' && c.ticket === 'T-02' ? { cost: 0.5, files: { 'App/src/T-02.Codeunit.al': 'codeunit 50110 "Feature T-02"\n{\n}\n' }, text: prose }
+    : c.role === 'implementer' && c.ticket === 'T-03' ? { cost: 0.5, files: { 'App/src/T-03.Codeunit.al': 'codeunit 50120 "Feature T-03"\n{\n}\n' }, text: 'Done.' } : null)));
+  assert.strictEqual(run.outcome, 'finished', run.reason);
+  const brief = calls.find((c) => c.role === 'integrator').prompt;
+  assert.match(brief, /Apply exactly these shared-file entries/);
+  assert.match(brief, /- App\/src\/Demo\.PermissionSet\.al: codeunit "Feature T-01" = X/);
+  assert.match(brief, /Ticket T-02 lists these shared files, and its implementer gave no entry for them that the runner could read: App\/src\/Demo\.PermissionSet\.al\./);
+  assert.match(brief, /> The permission set needs execute on the new codeunit; I did not touch it\./);
+  assert.match(brief, /Ticket T-03 lists these shared files[^\n]*\nIts answer had no "Shared File Entries" section\./);
+  assert.match(brief, /Read the ticket \(.*T-03\.md\) and the code it merged/);
+  const logged = run.steps.filter((s) => s.kind === 'shared');
+  const t2 = logged.find((s) => s.ticket === 'T-02' && s.handed);
+  assert.strictEqual(t2.section, 'present'); assert.strictEqual(t2.handed, 'integrator');
+  assert.match(t2.written, /The permission set needs execute/);
+  assert.strictEqual(logged.find((s) => s.ticket === 'T-03' && s.handed).section, 'missing');
+  assert.deepStrictEqual(logged.find((s) => s.ticket === 'T-02' && s.by === 'integrator').changed, [PERMS]);
+  assert.match(fs.readFileSync(path.join(dir, 'tickets', 'T-02.result.md'), 'utf8'), /none the runner could read from the implementer; the integration step added them from the ticket \| App\/src\/Demo\.PermissionSet\.al/);
+  assert.match(fs.readFileSync(path.join(dir, 'tickets', 'T-01.result.md'), 'utf8'), /\| Shared file entries \| applied in the integration step \|/);
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'tickets', 'T-02.shared.json'), 'utf8'))[0].open, true);
+});
+
+test('6.0.9: with no verify command the CLI offers aldc-verify when it is installed beside the plugin; "none" turns the build check off', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aldc-plugins-'));
+  const put = (...p) => { const d = path.join(home, ...p, 'scripts'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'al-verify.js'), 'process.exit(0)'); return path.join(d, 'al-verify.js'); };
+  // Copilot CLI: plugins side by side.
+  const direct = path.join(home, 'installed-plugins', '_direct');
+  fs.mkdirSync(path.join(direct, 'javiarmesto--ALDC-AL-Development-Collection--claude-plugin-b454c3fb'), { recursive: true });
+  assert.strictEqual(F.findVerify(path.join(direct, 'javiarmesto--ALDC-AL-Development-Collection--claude-plugin-b454c3fb'), {}), null);
+  const beside = put('installed-plugins', '_direct', 'javiarmesto--aldc-verify-plugin-0dcbec2b');
+  assert.strictEqual(F.findVerify(path.join(direct, 'javiarmesto--ALDC-AL-Development-Collection--claude-plugin-b454c3fb'), {}), beside);
+  // A plugin cache: <cache>/<marketplace>/<plugin>/<version>; the highest version wins.
+  put('cache', 'aldc-verify-marketplace', 'aldc-verify', '0.4.3');
+  const newest = put('cache', 'aldc-verify-marketplace', 'aldc-verify', '0.4.10');
+  fs.mkdirSync(path.join(home, 'cache', 'aldc-marketplace', 'aldc', '6.0.9'), { recursive: true });
+  assert.strictEqual(F.findVerify(path.join(home, 'cache', 'aldc-marketplace', 'aldc', '6.0.9'), {}), newest);
+  // ALDC_VERIFY_ROOT names the folder outright; a wrong one finds nothing.
+  assert.strictEqual(F.findVerify('/nowhere/aldc', { ALDC_VERIFY_ROOT: path.dirname(path.dirname(beside)) }), beside);
+  assert.strictEqual(F.findVerify(path.join(home, 'cache', 'aldc-marketplace', 'aldc', '6.0.9'), { ALDC_VERIFY_ROOT: path.join(home, 'empty') }), null);
+  assert.strictEqual(F.verifyCommand(beside), `node "${beside}" --l1`);
+  assert.strictEqual(F.verifyCommand(null), null);
+  // The runner uses what the caller found only when no command was given, and logs where it came from.
+  const a = project();
+  const offered = await factory(a.root, script(), { findVerify: () => F.verifyCommand(beside) });
+  assert.strictEqual(offered.run.outcome, 'finished', offered.run.reason);
+  assert.deepStrictEqual(offered.run.steps.find((s) => s.kind === 'verify-command'), { at: offered.run.steps.find((s) => s.kind === 'verify-command').at, kind: 'verify-command', source: 'aldc-verify', command: `node "${beside}" --l1` });
+  assert.ok(offered.run.steps.filter((s) => s.kind === 'verify').every((s) => s.result === 'pass'));
+  // aldc-verify installed where it cannot compile (it answers 3: no compiler): dropped, the build is not-run.
+  const c = project();
+  const nocompiler = path.join(home, 'no-compiler.js');
+  fs.writeFileSync(nocompiler, `console.log('aldc-verify L1: not-run, no AL compiler found'); process.exit(3)`);
+  const dropped = await factory(c.root, script(), { findVerify: () => `node "${nocompiler}"` });
+  assert.strictEqual(dropped.run.outcome, 'finished', dropped.run.reason);
+  assert.match(dropped.run.steps.find((s) => s.kind === 'verify-command').dropped, /no AL compiler found/);
+  assert.strictEqual(dropped.run.steps.filter((s) => s.kind === 'verify').at(-1).result, 'not-run');
+  const b = project();
+  const off = await factory(b.root, script(), { verify: 'none', findVerify: () => { throw new Error('not asked'); } });
+  assert.strictEqual(off.run.outcome, 'finished', off.run.reason);
+  assert.ok(off.run.steps.filter((s) => s.kind === 'verify').every((s) => s.result === 'not-run'));
+  assert.ok(!off.run.steps.some((s) => s.kind === 'verify-command'));
 });
 
 test('the branch carries what ships: not the plans, the audits, or what another host left in the project', async () => {

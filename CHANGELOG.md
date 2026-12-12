@@ -1,5 +1,43 @@
 # ALDC Changelog
 
+## [Claude Code plugin 6.0.9] - 2026-12-12
+
+Found by the third complete run of the factory on Copilot CLI on Windows, with 6.0.8. `aldc` and `aldc-extras` move to 6.0.9.
+
+### Fixed
+- **A build command that could not run was taken for a red build.** The run was given `--verify "node <path>\scripts\al-verify.js --l1"` with an empty path, so the command was `node \scripts\al-verify.js` and failed with "Cannot find module". The runner sent two fixers to correct code that compiled, marked both tickets `blocked` and reported "does not build": 357 seconds and 1.15 USD. A command that cannot run (a missing script or program) is now told apart from a build that fails: the step is logged as `cannot-run`, no fixer is sent, what the step changed is kept in a wip commit, the merged tickets stay in progress and the run stops saying which command to correct.
+- **The build command is tried once before any role runs.** On a first run the runner executes it on the untouched checkout. A command that cannot run, or a build that is already red, stops the run there, before the researcher is paid for.
+- **A ticket that lists shared files and gave no entry the runner could read lost them.** The implementer of the second ticket wrote its "Shared File Entries" section, the runner read 0 entries from it and the page shipped without its permission lines. Two changes. The reader now accepts the shapes implementers write: the file in backticks or bold with a note before the colon, the lines of a file as bullets or a code block under it, a two-column table, and a path into the worktree. And when a ticket lists shared files and still gives no readable entry, the integration step gets the ticket and what the implementer wrote, and adds what the ticket needs; the log says which of those files it changed, and the ticket result says the entries came from the ticket.
+- **A run after a red build did not resume.** Tickets that were merged and then blocked because the build stayed red were left `blocked`, and the next run stopped at "blocked tickets", although `blocked.md` says it resumes. They are now put back in progress and built and tested again, without building them twice.
+
+### Changed
+- **With no `--verify`, the CLI uses `aldc-verify`'s compile check when that plugin is installed beside this one.** It is looked for next to the plugin (Copilot CLI) and in the plugin cache; `ALDC_VERIFY_ROOT` names its folder outright. `factory-run.json` records the command in a `verify-command` step. `--verify none` turns the build check off, and a `verify` in `crew.json` or on the command line still wins. Before, the runner's own build was not-run unless a command was typed by hand, which is how the wrong path above came about. Where `aldc-verify` is installed and cannot compile (no compiler on the machine), the command is dropped, the step says why and the build is not-run, as before. The lookup in the Claude Code plugin cache was checked with a simulated layout only.
+- `blocked.md` lists the tickets in progress too.
+
+### Measured on Windows (Copilot CLI, plugin 6.0.8, `aldc-verify` 0.4.3, GitHub's models, the same AL app)
+- The correction of 6.0.8 held: the cutter stopped after the cut (75 seconds, no `overreach` step), both implementers built in their worktrees behind the compile gate (55 and 60 seconds) and both tickets were merged.
+- The run was blocked at the build after integration, for the first reason above. The code was sound: both gates were green and `aldc-verify`'s own report in the project had 0 errors. The final review, the matrix, the validation and the report did not run.
+- The permission lines of the new page were not on the branch, for the third reason above.
+- Checked on Linux with Copilot CLI offline, a stub model and the real compiler: see the pull request.
+- Still open: a minor finding is reported and not corrected; after a correction made by the validation step the review and the matrix are not run again; there is no certified BCQuality review on the Copilot host; the credit cap; `agent` mode on Windows.
+
+### En castellano
+
+Encontrado en la tercera ejecución completa de la fábrica con Copilot CLI en Windows, ya con la 6.0.8. `aldc` y `aldc-extras` pasan a la 6.0.9.
+
+**Corregido**
+- **Un comando de compilación que no podía ejecutarse se tomaba por compilación roja.** El comando llegó con la ruta vacía (`node \scripts\al-verify.js`) y falló con "Cannot find module". La fábrica mandó dos correctores a arreglar código que compilaba, bloqueó los dos tickets y dijo "no compila" (357 segundos, 1,15 USD). Ahora distingue un comando que no arranca de una compilación que falla: lo anota como `cannot-run`, no manda correctores, deja los tickets en curso y se para diciendo qué comando corregir.
+- **El comando de compilación se prueba una vez antes de gastar en ningún rol.** Si no arranca, o si el proyecto ya estaba en rojo, la ejecución se para ahí.
+- **Un ticket con ficheros compartidos perdía sus líneas si la fábrica no sabía leerlas.** El implementador escribió su sección y la fábrica leyó 0 entradas: la página salió sin sus permisos. Ahora lee las formas en que los implementadores las escriben y, si aun así no lee ninguna, se las encarga al paso de integración con el ticket delante.
+- **Tras una compilación roja, relanzar no reanudaba.** Los tickets integrados quedaban bloqueados y la siguiente ejecución se paraba en ellos. Ahora vuelven a compilarse y probarse, sin construirse otra vez.
+
+**Cambiado**
+- **Sin `--verify`, la fábrica compila con `aldc-verify` si está instalado junto al plugin.** `--verify none` lo desactiva y `ALDC_VERIFY_ROOT` indica su carpeta si está en otro sitio. Si `aldc-verify` está instalado pero no puede compilar en esa máquina, se descarta y la compilación queda como no ejecutada, igual que antes.
+
+**Medido en Windows**
+- Lo corregido en la 6.0.8 funcionó: el rol de corte se detuvo tras cortar y los dos tickets se construyeron en sus worktrees y se integraron. La ejecución se bloqueó en la compilación posterior por el primer motivo de arriba, con el código en verde.
+- Pendiente: los hallazgos menores se informan pero no se corrigen; no hay revisión certificada de BCQuality en el host de Copilot; el tope de créditos; el modo `agent` en Windows.
+
 ## [Claude Code plugin 6.0.8] - 2026-12-11
 
 Found by the second complete run of the factory on Copilot CLI on Windows, with 6.0.7. `aldc` and `aldc-extras` move to 6.0.8.

@@ -9,7 +9,8 @@
 // <plans.root>/<req>/: a dead run is resumed by running the factory again.
 //
 //   node factory.js <req> [--project .] [--host <name>] [--crew crew.json] [--budget 15] [--hours 2]
-//                        [--parallel N] [--verify "<cmd>"] [--test "<cmd>"] [--certified "<cmd>"] [--request <file>]
+//                        [--parallel N] [--verify "<cmd>"|none] [--test "<cmd>"] [--certified "<cmd>"] [--request <file>]
+// With no --verify and none in the crew, aldc-verify's compile check is used when that plugin is installed.
 // Exit 0 finished, 1 blocked (blocked.md says why), 3 tool failure.
 const fs = require('fs');
 const path = require('path');
@@ -24,13 +25,64 @@ class Blocked extends Error {}
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
 
 // ── Parsing what roles return ─────────────────────────────────────────────────────
-/** "### Shared File Entries" lines: [{ file, line }]. "none" and blank lines are skipped. */
+const SHARED = /#{2,4}\s*Shared File Entries/i;
+const PATHISH = '(?:[A-Za-z]:)?[\\w.\\-/\\\\]+\\.[A-Za-z]\\w*';
+
+/** The text under "### Shared File Entries", trimmed; null when the answer has no such section. */
+function sharedSection(text) {
+  const m = String(text || '').match(/#{2,4}\s*Shared File Entries[^\n]*\n([\s\S]*?)(?=\n#{1,4}\s|$)/i);
+  return m ? m[1].trim() : null;
+}
+
+/**
+ * "### Shared File Entries" lines: [{ file, line }]. "none" and blank lines are skipped.
+ * 6.0.9: besides "- file: line", the shapes implementers write are read too: the file in backticks or
+ * bold with a note before the colon, the lines of a file as bullets or a code block under it, and a
+ * two-column table (cronus-042 on Copilot CLI: a section was there and gave 0 entries, twice).
+ */
 function sharedEntries(text) {
-  const m = String(text || '').match(/###\s*Shared File Entries\s*\n([\s\S]*?)(\n#{1,3}\s|$)/i);
-  if (!m) return [];
-  return m[1].split(/\r?\n/).map((l) => l.match(/^\s*[-*]\s*`?([^`:]+?)`?\s*:\s*(.+?)\s*$/)).filter(Boolean)
-    .filter(([, file, line]) => !/^none$/i.test(file.trim()) && !/^none$/i.test(line.trim()))
-    .map(([, file, line]) => ({ file: file.trim(), line: line.trim().replace(/^`|`$/g, '') }));
+  const body = sharedSection(text);
+  if (!body) return [];
+  const out = [];
+  const bare = (l) => l.trim().replace(/^`+|`+$/g, '').trim();
+  const add = (file, line) => { const l = bare(line); if (l && !/^none\.?$/i.test(l) && !/^none$/i.test(file.trim())) out.push({ file: file.trim(), line: l }); };
+  const head = new RegExp(`^[*\`"'(\\[]*(${PATHISH})[*\`"')\\]]*([^:|]*):\\s*(.*)$`);
+  const alone = new RegExp(`^[*\`"'(\\[]*(${PATHISH})[*\`"')\\]]*\\s*(?:\\([^)]*\\))?\\s*$`);
+  let file = null, depth = 0, fence = false;
+  for (const raw of body.split(/\r?\n/)) {
+    if (/^\s*```/.test(raw)) { fence = !fence; continue; }
+    const indent = raw.match(/^\s*/)[0].length;
+    const bullet = /^\s*(?:[-*+]|\d+[.)])\s+/.test(raw);
+    const l = raw.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').trim();
+    if (!l) continue;
+    if (fence) {
+      const named = l.match(new RegExp(`^//\\s*(${PATHISH})\\s*:?\\s*$`));
+      if (named) file = named[1]; else if (file) add(file, l);
+      continue;
+    }
+    if (l.startsWith('|')) {
+      const cells = l.split('|').slice(1, -1).map(bare);
+      if (cells.length >= 2 && new RegExp(`^${PATHISH}$`).test(cells[0])) add(cells[0], cells[1]);
+      continue;
+    }
+    const h = l.match(head) || l.match(alone);
+    if (h && !(file && bullet && indent > depth && !h[3])) {
+      file = h[1]; depth = indent;
+      if (h[3]) add(file, h[3]);
+      continue;
+    }
+    if (file && (indent > depth || !bullet)) { add(file, l); continue; }
+    const old = bullet && l.match(/^`?([^`:]+?)`?\s*:\s*(.+?)$/);
+    if (old) add(old[1], old[2]);
+  }
+  return out;
+}
+
+/** The ticket's own name for a shared file an implementer named another way (an absolute or worktree path). */
+function declaredName(file, declared = []) {
+  const n = (p) => String(p).replace(/\\/g, '/').replace(/^\.\//, '');
+  const f = n(file).toLowerCase();
+  return declared.find((d) => f === n(d).toLowerCase() || f.endsWith('/' + n(d).toLowerCase())) || n(file);
 }
 
 /**
@@ -40,10 +92,10 @@ function sharedEntries(text) {
  * `section` says whether any answer had the section at all.
  */
 function sharedFrom(res) {
-  const has = (t) => /###\s*Shared File Entries/i.test(String(t || ''));
+  const has = (t) => SHARED.test(String(t || ''));
   const earlier = (Array.isArray(res?.answers) ? res.answers : []).slice().reverse().find(has);
   const text = has(res?.text) ? res.text : earlier;
-  return { entries: sharedEntries(text), section: text !== undefined && has(text), earlier: !has(res?.text) && earlier !== undefined };
+  return { entries: sharedEntries(text), section: text !== undefined && has(text), earlier: !has(res?.text) && earlier !== undefined, said: sharedSection(text) };
 }
 
 /** A titled JSON report block, parsed: the title above the fence, or (6.0.4) inside it as its first
@@ -108,6 +160,42 @@ function firstError(output) {
   return (lines.find((l) => /\berror\b|cannot|not found|failed|exception/i.test(l)) || lines[0] || '').slice(0, 300);
 }
 
+/**
+ * 6.0.9: why a command could not run at all, or null when it ran (whatever it found). A missing
+ * script or program is not a red build: in cronus-042 `node \\scripts\\al-verify.js` failed three times
+ * with "Cannot find module" and two fixers were sent to correct sound code.
+ */
+function cannotRun(status, output, error) {
+  if (error && error.code !== 'ETIMEDOUT') return error.message;
+  const text = String(output || '');
+  if (/\b(?:error|warning) [A-Z]{2,4}\d{3,5}\b/.test(text)) return null;   // compiler diagnostics: it ran
+  const head = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 8);
+  const hit = head.find((l) => /Cannot find module|MODULE_NOT_FOUND|is not recognized as (?:an internal or external command|the name of a (?:cmdlet|script file))|: command not found|: not found$|can't open file/i.test(l));
+  if (hit) return hit.slice(0, 300);
+  return [126, 127, 9009].includes(status) ? (head[0] || `exit ${status}`).slice(0, 300) : null;
+}
+
+/**
+ * 6.0.9: aldc-verify's compile script, when that plugin is installed beside this one: next to it
+ * (Copilot CLI: installed-plugins/_direct/<owner>--<repo>-<id>) or in the plugin cache
+ * (<cache>/<marketplace>/<plugin>/<version>). ALDC_VERIFY_ROOT names its folder outright. null when
+ * it is not found.
+ */
+function findVerify(root = path.resolve(__dirname, '..', '..'), env = process.env) {
+  const script = (d) => path.join(d, 'scripts', 'al-verify.js');
+  const ok = (d) => fs.existsSync(script(d));
+  if (env.ALDC_VERIFY_ROOT) return ok(env.ALDC_VERIFY_ROOT) ? script(env.ALDC_VERIFY_ROOT) : null;
+  const list = (d) => { try { return fs.readdirSync(d).map((n) => path.join(d, n)); } catch { return []; } };
+  const named = (p) => /aldc-verify/i.test(path.basename(p));
+  const beside = list(path.dirname(root)).filter(named).filter(ok);
+  const cached = list(path.resolve(root, '..', '..', '..')).flatMap(list).filter(named).flatMap(list).filter(ok);
+  const hit = [...cached, ...beside].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).at(-1);
+  return hit ? script(hit) : null;
+}
+
+/** The verify command for a script found by findVerify. */
+const verifyCommand = (script) => (script ? `node "${script}" --l1` : null);
+
 /** On Windows the commands run in cmd.exe: a Git Bash path (/c/Users/...) there resolves to C:\c\Users\...
  * Rewrite /x/... at the start of a token to X:/...; elsewhere the command is returned unchanged.
  * 6.0.4: only when X:/<first segment> exists, so an argument such as --request-target "/v/health"
@@ -152,12 +240,19 @@ const P = {
       `Fix exactly that. If the ticket cannot be built without it (for example an object another ticket owns), change nothing and say so under "### Issues / Notes".`] : []),
     '', '--- ticket ---', read(ticket.file) || '',
   ].join('\n'),
-  integrator: (req, entries, extra) => [
-    `Integration step of requirement ${req} on its branch, in pre-approved mode. Apply exactly these shared-file entries (create a file that does not exist yet); change nothing else.`,
-    `Before writing a permission set entry, check its letters against tickets/criteria.md and decisions.md: never grant more than they allow (uppercase RIMD is direct access; lowercase rimd is indirect). Where an entry is prose, hedged or grants more, write what the criteria require and list the difference under "### Notes".`,
-    ...entries.map((e) => `- ${e.file}: ${e.line}`),
-    extra ? `\n${extra}` : '',
-  ].join('\n'),
+  integrator: (req, entries, dir = '') => {
+    const exact = entries.filter((e) => !e.open), open = entries.filter((e) => e.open);
+    return [
+      `Integration step of requirement ${req} on its branch, in pre-approved mode. ${exact.length ? 'Apply exactly these shared-file entries (create a file that does not exist yet)' : 'Add to the shared files named below what their tickets need (create a file that does not exist yet)'}; change nothing else.`,
+      `Before writing a permission set entry, check its letters against tickets/criteria.md and decisions.md: never grant more than they allow (uppercase RIMD is direct access; lowercase rimd is indirect). Where an entry is prose, hedged or grants more, write what the criteria require and list the difference under "### Notes".`,
+      ...exact.map((e) => `- ${e.file}: ${e.line}`),
+      // 6.0.9: a ticket that lists shared files and gave no entry the runner could read is not dropped.
+      ...open.flatMap((e) => ['',
+        `Ticket ${e.ticket} lists these shared files, and its implementer gave no entry for them that the runner could read: ${e.files.join(', ')}.`,
+        ...(e.said ? ['Under "Shared File Entries" it wrote:', ...e.said.split(/\r?\n/).map((l) => `> ${l}`)] : ['Its answer had no "Shared File Entries" section.']),
+        `Read the ticket (${path.join(dir, 'tickets', `${e.ticket}.md`)}) and the code it merged, and add to those files only the lines that ticket needs: for a new object, its permission line. Leave a file that needs nothing as it is, and say why under "### Notes".`]),
+    ].join('\n');
+  },
   fix: (req, what) => `Integration step of requirement ${req} on its branch, in pre-approved mode. Fix this and change nothing else:\n\n${what}`,
   // 6.0.7: only say that a certified review follows when one is configured. Told so on a host with none,
   // a reviewer marked 15 BCQuality articles "covered by the certified review" that never ran (cronus-042).
@@ -223,7 +318,11 @@ async function runFactory(opts) {
   const crew = opts.crew || JSON.parse(read(path.join(__dirname, 'crew.json')));
   const host = opts.host;
   const caps = { ...crew.caps, ...(opts.caps || {}) };
-  const given = { verify: opts.verify ?? crew.verify, test: opts.test ?? crew.test, certified: opts.certified ?? crew.certified };
+  // 6.0.9: with no verify command, the caller may offer one it found (the CLI offers aldc-verify's).
+  const off = (v) => (typeof v === 'string' && /^(none|off)$/i.test(v.trim()) ? null : v);
+  const own = opts.verify ?? crew.verify;
+  const found = own == null && opts.findVerify ? opts.findVerify() : null;
+  const given = { verify: off(own ?? found), test: off(opts.test ?? crew.test), certified: off(opts.certified ?? crew.certified) };
   // 6.0.3: a Git Bash path in a command fails in cmd.exe on every try (pilot: 3 integrators fixed sound code).
   const commands = Object.fromEntries(Object.entries(given).map(([k, v]) => [k, nativePaths(v)]));
   if (opts.parallel) process.env.ALDC_PARALLEL = String(opts.parallel);
@@ -256,20 +355,34 @@ async function runFactory(opts) {
       ...(res.ok ? {} : { error: clip(res.error) || 'no error text, and no answer' }) });
     return res;
   }
-  function shell(kind, command) {
-    if (!command) { note(kind, { result: 'not-run', reason: `no ${kind} command` }); return { ok: true, notRun: true, output: '' }; }
+  function shell(kind, command, detail = {}) {
+    if (!command) { note(kind, { result: 'not-run', reason: `no ${kind} command`, ...detail }); return { ok: true, notRun: true, output: '' }; }
     const r = spawnSync(command, { cwd: project, shell: true, encoding: 'utf8', timeout: 20 * 60e3, maxBuffer: 64 << 20 });
     const full = (r.stdout || '') + (r.stderr || '');
     const output = full.slice(-6000);
+    // A command the runner found itself (aldc-verify) answers 1 for AL errors; any other failure is its
+    // own (no compiler, no project), not the code's.
+    const broken = r.status === 0 ? null : cannotRun(r.status, full, r.error) || (found && command === commands.verify && r.status !== 1 ? firstError(full) || `exit ${r.status}` : null);
     // 6.0.4: the first error is looked for in the whole output; the tail kept for the fixer may have lost it.
-    note(kind, { command, exit: r.status, result: r.status === 0 ? 'pass' : 'fail', ...(r.status === 0 ? {} : { error: firstError(full) || (r.error ? r.error.message : '') }) });
-    return { ok: r.status === 0, output, stdout: r.stdout || '' };
+    note(kind, { command, exit: r.status, result: r.status === 0 ? 'pass' : broken ? 'cannot-run' : 'fail', ...(r.status === 0 ? {} : { error: broken || firstError(full) || (r.error ? r.error.message : '') }), ...detail });
+    return { ok: r.status === 0, output, stdout: r.stdout || '', cannotRun: broken, error: broken || firstError(full) };
+  }
+  /** 6.0.9: a command that cannot run stops the run at once: no fixer can correct it, and the code may be sound. */
+  function unusable(kind, r, kept) {
+    return new Blocked(`the ${kind} command could not run: ${r.cannotRun} (command: ${commands[kind]}). No fixer was sent: correct the command (--${kind}) and run the factory again${kept ? `; ${kept}` : ''}`);
   }
   /** verify (and test) until green, sending failures to one integrator; false after the last try. */
-  async function greenOrFix(label) {
+  async function greenOrFix(label, kept = '') {
     for (let i = 0; i <= caps.retries; i++) {
       const v = shell('verify', commands.verify);
       const t = v.ok ? shell('test', commands.test) : { ok: true };
+      const dead = v.cannotRun ? ['verify', v] : t.cannotRun ? ['test', t] : null;
+      if (dead) {
+        // What the step changed so far is kept as a wip commit, so the next run starts from a clean tree.
+        const c = I.commitIntegration(project, req, `wip(${req}): ${label}, build not checked`);
+        note('commit', { status: c.status, commit: c.commit, unchecked: true });
+        throw unusable(dead[0], dead[1], kept);
+      }
       if (v.ok && t.ok) return true;
       if (i === caps.retries) return false;
       await step('integrator', { prompt: P.fix(req, `${label}: ${v.ok ? 'tests fail' : 'the build is red'}.\n\n${v.ok ? t.output : v.output}`), attempt: i + 1 });
@@ -315,8 +428,17 @@ async function runFactory(opts) {
   /** Integration step for merged tickets: shared-file entries, build, tests, one commit, then close them. */
   async function finish(merged, wave) {
     const entries = merged.flatMap((m) => m.entries);
-    if (entries.length) await step('integrator', { prompt: P.integrator(req, entries) });
-    const green = await greenOrFix(`wave ${wave}`);
+    if (entries.length) {
+      const before = shipping();
+      await step('integrator', { prompt: P.integrator(req, entries, dir) });
+      // 6.0.9: for shared files handed over without an exact entry, the log says which ones changed.
+      for (const m of merged) for (const e of m.entries.filter((x) => x.open)) {
+        const now = shipping();
+        e.changed = e.files.filter((f) => now.has(f) && !before.has(f));
+        note('shared', { ticket: e.ticket, by: 'integrator', changed: e.changed, unchanged: e.files.filter((f) => !e.changed.includes(f)) });
+      }
+    }
+    const green = await greenOrFix(`wave ${wave || 'resumed'}`, 'the merged tickets stay in progress, and the next run resumes at the build');
     // 6.0.3: a red integration is not committed as if it were done. It is kept as a wip commit, so a
     // resumed run starts from a clean tree, and factory-run.json marks it red.
     const ids = merged.map((m) => m.t.data.id).join(', ');
@@ -330,11 +452,27 @@ async function runFactory(opts) {
         `| Integration | merged | \`${t.data.id}.integration.json\` |`,
         `| Build after integration | ${commands.verify ? (green ? 'green' : 'red') : 'not-run (no verify command)'} | factory-run.json |`,
         `| Tests | ${commands.test ? (green ? 'pass' : 'fail') : 'not-run (no test command)'} | factory-run.json |`,
-        `| Shared file entries | ${e.length ? 'applied in the integration step' : (t.data.shared_files || []).length ? 'none named by the implementer, though the ticket lists shared files' : 'none'} | ${e.map((x) => x.file).join(', ') || '-'} |`, '',
+        `| Shared file entries | ${sharedRow(e)} | ${e.flatMap((x) => (x.open ? x.changed || [] : [x.file])).join(', ') || '-'} |`, '',
         '**Review:** pending final review', ''].join('\n'));
       setStatus(t.data.id, green ? 'done' : 'blocked');
     }
-    if (!green) throw new Blocked(`wave ${wave} does not build or pass its tests after ${caps.retries} corrections`);
+    if (!green) throw new Blocked(`${wave ? `wave ${wave}` : 'the resumed integration'} does not build or pass its tests after ${caps.retries} corrections`);
+  }
+  /** The "Shared file entries" row of a ticket result. */
+  function sharedRow(e) {
+    const open = e.find((x) => x.open);
+    if (!open) return e.length ? 'applied in the integration step' : 'none';
+    return (open.changed || []).length
+      ? 'none the runner could read from the implementer; the integration step added them from the ticket'
+      : 'none the runner could read from the implementer; the integration step was given the ticket and changed none of these files';
+  }
+  /** Shared-file entries of a merged ticket as the integration step gets them: exact ones, or the open hand-over. */
+  function handOver(t, entries, said = null) {
+    const declared = t.data.shared_files || [];
+    const exact = entries.filter((e) => !e.open).map((e) => ({ ...e, file: declaredName(e.file, declared) }));
+    if (exact.length || !declared.length) return exact;
+    const kept = entries.find((e) => e.open);   // a resumed run reads back what the first one stored
+    return [{ open: true, ticket: t.data.id, files: declared, said: kept ? kept.said : said ? clip(said, 2000) : null }];
   }
 
   /** Retro on close: proposals in retro.md, never applied. It never changes the outcome. */
@@ -365,6 +503,18 @@ async function runFactory(opts) {
     const g = TR.gate(project, req);
     note('spec-gate', g.gated ? { blocking: g.blocking.map((r) => r.id), defaulted: g.defaulted.map((r) => r.id) } : { result: 'not-gated', reason: g.note });
     if (!g.ok) throw new Blocked(`the spec is not approvable: open hitl decision(s) without a default: ${g.blocking.map((r) => `${r.id} (${r.decision})`).join('; ')}. Record them in decisions.md or give them a default`);
+    // 6.0.9: the build command is tried once on the untouched checkout, before any role spends money.
+    // A command that cannot run, or a build that is already red, would be charged to the crew's code.
+    // A command the runner found itself is tried on a resumed run too, and dropped when it cannot
+    // compile here (aldc-verify installed, no compiler): the build is then not-run, as before 6.0.9.
+    const first = !fs.existsSync(path.join(dir, 'integration.json'));
+    if (commands.verify && (first || found)) {
+      const v = shell('verify', commands.verify, { stage: first ? 'before any change' : 'before resuming' });
+      if (found) note('verify-command', { source: 'aldc-verify', command: commands.verify, ...(v.cannotRun ? { dropped: v.cannotRun } : {}) });
+      if (found && v.cannotRun) commands.verify = null;
+      else if (v.cannotRun) throw unusable('verify', v);
+      else if (!v.ok && first) throw new Blocked(`the build is red before the factory changes anything: ${v.error || 'no error text'} (command: ${commands.verify}). Fix the build or the verify command and run the factory again`);
+    }
     // 1. Research, persisted once.
     if (!fs.existsSync(path.join(dir, 'research.md'))) {
       const res = await step('researcher', { prompt: P.researcher(req, dir) });
@@ -385,13 +535,19 @@ async function runFactory(opts) {
     if (left.removed.length) note('cleanup', { removed: left.removed.length });
     const sharedFile = (id) => path.join(dir, 'tickets', `${id}.shared.json`);
     const pending = [];
-    for (const id of T.summary(project, req).in_progress) {
+    // 6.0.9: a ticket blocked after its merge (the build stayed red) is checked again, not left blocked:
+    // the cause may be fixed by now, and blocked.md promises that a new run resumes.
+    const state = T.summary(project, req);
+    const again = [];
+    for (const id of [...state.in_progress, ...state.blocked]) {
       const rec = JSON.parse(read(path.join(dir, 'tickets', `${id}.integration.json`)) || '{}');
       const t = (T.loadTickets(project, req) || []).find((x) => x.data.id === id);
-      if (rec.status === 'merged') pending.push({ t, r: rec, entries: JSON.parse(read(sharedFile(id)) || '[]') });
-      else setStatus(id, 'ready');
+      if (rec.status === 'merged') {
+        if (state.blocked.includes(id)) { setStatus(id, 'in-progress'); again.push(id); }
+        pending.push({ t, r: rec, entries: handOver(t, JSON.parse(read(sharedFile(id)) || '[]')) });
+      } else if (state.in_progress.includes(id)) setStatus(id, 'ready');
     }
-    if (pending.length) { note('resume', { merged: pending.map((m) => m.t.data.id) }); await finish(pending, 0); }
+    if (pending.length) { note('resume', { merged: pending.map((m) => m.t.data.id), ...(again.length ? { recheck: again } : {}) }); await finish(pending, 0); }
     // 4. Waves.
     const tries = {};
     const refusals = {};   // 6.0.4 (H5): the last integration refusal of each ticket
@@ -434,12 +590,15 @@ async function runFactory(opts) {
         const said = r.status === 'empty' ? clip(res.text) : '';
         note('integrate', { ticket: t.data.id, status: r.status, problems: r.problems, conflicts: r.conflicts, ...(said ? { answer: said } : {}) });
         if (r.status === 'merged') {
-          const { entries, section, earlier } = sharedFrom(res);
-          fs.writeFileSync(sharedFile(t.data.id), JSON.stringify(entries, null, 2) + '\n');
+          const { entries: parsed, section, earlier, said: written } = sharedFrom(res);
           // 6.0.7: a ticket that lists shared files and comes back with no entry for them is logged with
           // what the implementer said; on Windows a page shipped without its permission lines this way.
+          // 6.0.9: and it is handed to the integration step with the ticket, instead of being dropped.
           const declared = t.data.shared_files || [];
-          if (earlier || (declared.length && !entries.length)) note('shared', { ticket: t.data.id, entries: entries.length, declared, section: !section ? 'missing' : earlier ? 'in an earlier answer' : 'present', ...(entries.length ? {} : { answer: clip(res.text) }) });
+          const entries = handOver(t, parsed, written);
+          fs.writeFileSync(sharedFile(t.data.id), JSON.stringify(entries, null, 2) + '\n');
+          const unread = declared.length > 0 && !parsed.length;
+          if (earlier || unread) note('shared', { ticket: t.data.id, entries: parsed.length, declared, section: !section ? 'missing' : earlier ? 'in an earlier answer' : 'present', ...(unread ? { handed: 'integrator', ...(written ? { written: clip(written, 1200) } : { answer: clip(res.text) }) } : {}) });
           merged.push({ t, r, entries }); continue;
         }
         if (fs.existsSync(wt)) I.discard(project, wt);
@@ -545,7 +704,7 @@ async function runFactory(opts) {
     run.outcome = 'blocked'; run.reason = e.message;
     const s = T.summary(project, req);
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'blocked.md'), `# blocked: ${req}\n\n${new Date().toISOString()} · factory run ${run.id} · host ${host.name}\n\n**Reason:** ${e.message}\n\n**Left:** ${s.total ? `${s.done.length}/${s.total} tickets done; ready ${s.ready.join(', ') || 'none'}; blocked ${s.blocked.join(', ') || 'none'}` : 'nothing cut yet'}.\n\nRun the factory again once the cause is fixed: it resumes from these files.\n`);
+    fs.writeFileSync(path.join(dir, 'blocked.md'), `# blocked: ${req}\n\n${new Date().toISOString()} · factory run ${run.id} · host ${host.name}\n\n**Reason:** ${e.message}\n\n**Left:** ${s.total ? `${s.done.length}/${s.total} tickets done; ready ${s.ready.join(', ') || 'none'}; in progress ${s.in_progress.join(', ') || 'none'}; blocked ${s.blocked.join(', ') || 'none'}` : 'nothing cut yet'}.\n\nRun the factory again once the cause is fixed: it resumes from these files.\n`);
     save();
     await retro();
   } finally {
@@ -572,11 +731,11 @@ async function main(argv) {
   if (budget) caps.budgetUsd = +budget;
   if (hours) caps.hours = +hours;
   try {
-    const run = await runFactory({ project, req, host, crew: crewFile ? JSON.parse(fs.readFileSync(crewFile, 'utf8')) : undefined, caps, parallel, verify, test, certified, request });
+    const run = await runFactory({ project, req, host, crew: crewFile ? JSON.parse(fs.readFileSync(crewFile, 'utf8')) : undefined, caps, parallel, verify, test, certified, request, findVerify: () => verifyCommand(findVerify()) });
     console.log(JSON.stringify({ outcome: run.outcome, reason: run.reason, cost: run.cost, seconds: run.seconds, steps: run.steps.length, ...(run.signoff?.length ? { signoff: run.signoff.map((x) => `${x.domain}: ${x.check} (${x.objects.join(', ') || 'objects not named'})`) } : {}) }));
     return run.outcome === 'finished' ? 0 : 1;
   } catch (e) { console.error(`factory: ${e.message}`); return 3; }
 }
 
 if (require.main === module) main(process.argv).then((code) => { process.exitCode = code; });
-module.exports = { signoff, clip, firstError, nativePaths, certifiedSpend, certifiedCommand, runFactory, sharedEntries, sharedFrom, reviewReport, validationReport, gating, Blocked, main };
+module.exports = { signoff, clip, firstError, nativePaths, certifiedSpend, certifiedCommand, runFactory, sharedEntries, sharedSection, sharedFrom, declaredName, cannotRun, findVerify, verifyCommand, reviewReport, validationReport, gating, Blocked, main };
