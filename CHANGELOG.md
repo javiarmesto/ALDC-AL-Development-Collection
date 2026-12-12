@@ -1,5 +1,35 @@
 # ALDC Changelog
 
+## [Claude Code plugin 6.0.10] - 2026-12-12
+
+Three details of what a finished run leaves behind, found when the run blocked with 6.0.8 was resumed on Windows with 6.0.9. `aldc` and `aldc-extras` move to 6.0.10.
+
+### Fixed
+- **`blocked.md` of an earlier run outlived the run that got past it.** The resumed run finished and the file still gave the first run's reason; the reporter listed it as an open risk. It is now removed before the report (logged as an `unblocked` step). A run that blocks after that writes it again.
+- **Ticket results kept saying "Review: pending final review" after the review had passed.** They now carry the verdict and the name of the review file.
+- **The reporter reported the run's own state as a risk.** While it writes, `factory-run.json` reads `running`; its brief now says so.
+
+### Measured on Windows (Copilot CLI, plugin 6.0.9, `aldc-verify` 0.4.3, GitHub's models, the same AL app)
+- The run blocked with 6.0.8 was resumed with the plain command, no `--verify`: finished, 19 steps, 1.01 USD, 285 seconds.
+- `aldc-verify` was found beside the plugin (a user folder with a non-ASCII character in its path) and compiled green before resuming and after integration.
+- Both blocked tickets were checked again and nothing was built twice: no researcher, cutter or implementer ran.
+- The integration step added the two permission lines from the ticket; the result of that ticket says so.
+- The final review met the nine criteria, "unchanged" and "compiles" included, with two info findings; the matrix gave both requirement points "met by review only" (no test command); the validation gave one covered and one partial (a runtime check that stays manual).
+- Still open: a complete run from a fresh project with 6.0.9 or later; what the implementer writes under "Shared File Entries" on that host (a resumed run does not see it); BCQuality is selected by keyword on that host, since the reviewer has no shell there; a minor finding is reported and not corrected; there is no certified BCQuality review on the Copilot host; the credit cap; `agent` mode on Windows.
+
+### En castellano
+
+Tres detalles de lo que deja una ejecución terminada, vistos al reanudar en Windows con la 6.0.9 la ejecución que la 6.0.8 dejó bloqueada. `aldc` y `aldc-extras` pasan a la 6.0.10.
+
+**Corregido**
+- **El `blocked.md` de una ejecución anterior seguía ahí después de superarla**, y el informe lo daba como riesgo abierto. Ahora se borra antes del informe.
+- **Los resultados de los tickets seguían diciendo "pendiente de revisión final"** con la revisión ya pasada. Ahora llevan el veredicto.
+- **El informe daba como riesgo el propio estado de la ejecución** (`running` mientras se escribe). Su encargo ahora lo aclara.
+
+**Medido en Windows**
+- La ejecución bloqueada se reanudó con el comando sin `--verify` y terminó: 19 pasos, 1,01 USD, 285 segundos. Encontró `aldc-verify` sola, no construyó nada dos veces, añadió las dos líneas de permisos y la revisión final dio por cumplidos los nueve criterios.
+- Pendiente: una ejecución completa desde un proyecto nuevo con la 6.0.9 o posterior; la revisión certificada de BCQuality en el host de Copilot; el tope de créditos; el modo `agent` en Windows.
+
 ## [Claude Code plugin 6.0.9] - 2026-12-12
 
 Found by the third complete run of the factory on Copilot CLI on Windows, with 6.0.8. `aldc` and `aldc-extras` move to 6.0.9.

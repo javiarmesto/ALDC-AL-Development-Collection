@@ -275,7 +275,7 @@ const P = {
     '- Code: the app and test folders of this project.',
     'Return the Validation-Report JSON block.',
   ].join('\n'),
-  reporter: (req, dir, sign = []) => `This requirement was built by the ALDC factory runner (tools/factory/factory.js), not by the Conductor: attribute each step to the runner and the crew role that ran it, as factory-run.json records. Write the final report ${path.join(dir, `${req}-complete.md`)} for requirement ${req} from the plan-complete template, consolidating every tickets/T-NN.result.md, factory-run.json, the review files, traceability.md and ${req}-validation.json in ${dir}. Under Requirement coverage, give one row per REQ with the traceability verdict and the validation verdict; list every partial, not covered and manual only point under Not verified with its missing part. Fill Verification, Not verified, Decisions taken without a human and Open risks from evidence only; write not-run with its reason for anything that was not executed. You only report: do not run a build, a test, a review or the certified BCQuality review yourself, and do not start another agent or CLI; what factory-run.json records as not-run stays not-run.${sign.length ? ` Under Not verified, add a **Human sign-off** list with one line per item of factory-run.json's signoff (${sign.map((x) => x.domain).join(', ')}): the check, the objects and the cited criteria. The run is finished, not signed off, until a human does them.` : ''}`,
+  reporter: (req, dir, sign = []) => `This requirement was built by the ALDC factory runner (tools/factory/factory.js), not by the Conductor: attribute each step to the runner and the crew role that ran it, as factory-run.json records. Write the final report ${path.join(dir, `${req}-complete.md`)} for requirement ${req} from the plan-complete template, consolidating every tickets/T-NN.result.md, factory-run.json, the review files, traceability.md and ${req}-validation.json in ${dir}. Under Requirement coverage, give one row per REQ with the traceability verdict and the validation verdict; list every partial, not covered and manual only point under Not verified with its missing part. Fill Verification, Not verified, Decisions taken without a human and Open risks from evidence only; write not-run with its reason for anything that was not executed. You only report: do not run a build, a test, a review or the certified BCQuality review yourself, and do not start another agent or CLI; what factory-run.json records as not-run stays not-run. The run is still open while you write, so its outcome in factory-run.json reads "running": the runner records it after your report, and that is not a risk to report.${sign.length ? ` Under Not verified, add a **Human sign-off** list with one line per item of factory-run.json's signoff (${sign.map((x) => x.domain).join(', ')}): the check, the objects and the cited criteria. The run is finished, not signed off, until a human does them.` : ''}`,
   retro: (req, dir, outcome) => [
     `Retrospective of the factory run of requirement ${req} (outcome: ${outcome}). Read ${path.join(dir, 'factory-run.json')} (the last run), blocked.md if present, the tickets/T-NN.result.md files and the review files in ${dir}.`,
     `Write ${path.join(dir, 'retro.md')} (replace it if it exists) with: what cost the most and why; retries, refusals and corrections with their cause; and concrete proposals to change rules, skills, crew.json or memory.md, each with the evidence that supports it.`,
@@ -652,6 +652,13 @@ async function runFactory(opts) {
       if (!(await greenOrFix('review correction'))) throw new Blocked('the review correction does not build');
       note('commit', I.commitIntegration(project, req, `fix(${req}): final review findings`));
     }
+    // 6.0.10: the ticket results were written before the review; they now say how it ended.
+    const verdict = (() => { const r = JSON.parse(read(finalFile) || '{}'); return (r.review || r['Review-Report']?.review || {}).verdict || 'passed'; })();
+    for (const t of T.loadTickets(project, req) || []) {
+      const f = t.file.replace(/\.md$/i, '.result.md');
+      const body = read(f);
+      if (body && body.includes('**Review:** pending final review')) fs.writeFileSync(f, body.replace('**Review:** pending final review', `**Review:** final review ${verdict} (${path.basename(finalFile)})`));
+    }
     // 5b. Requirement traceability: one verdict per requirement point (trace.js, no model).
     const tm = TR.matrix(project, req);
     if (tm.traceable) {
@@ -694,6 +701,9 @@ async function runFactory(opts) {
     } else note('certified', { result: 'not-run', reason: 'no certified command for this host' });
     // 5e. Human sign-off (6.0.4): S3 risk domains with no test run, recorded before the report.
     run.signoff = signoff(dir, req, run.steps); save();
+    // 6.0.10: blocked.md of an earlier run is removed before the report: on Windows a finished run kept
+    // it, and the reporter listed its reason as an open risk. A run that blocks from here writes it again.
+    if (fs.existsSync(path.join(dir, 'blocked.md'))) { fs.rmSync(path.join(dir, 'blocked.md'), { force: true }); note('unblocked', { removed: 'blocked.md' }); }
     // 6. Final report, written by a role from the files.
     if (!fs.existsSync(path.join(dir, `${req}-complete.md`))) { const before = shipping(); await step('reporter', { prompt: P.reporter(req, dir, run.signoff) }); contain('reporter', before); }
     if (!fs.existsSync(path.join(dir, `${req}-complete.md`))) throw new Blocked('the reporter wrote no final report');

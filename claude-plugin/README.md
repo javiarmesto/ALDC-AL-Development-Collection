@@ -4,7 +4,7 @@ AI-Native development toolkit for Microsoft Dynamics 365 Business Central.
 This directory is maintained directly as the Claude Code edition of ALDC (see
 [SURFACE.md](SURFACE.md)); runtime rules are in [docs/claude-runtime.md](docs/claude-runtime.md).
 
-**Current version: 6.0.9.** It is the version installed from the marketplace below and the
+**Current version: 6.0.10.** It is the version installed from the marketplace below and the
 one the local factory runs. See the [changelog](../CHANGELOG.md).
 
 ## Prerequisites
@@ -31,7 +31,7 @@ analyzer brakes, listed in this marketplace from `javiarmesto/aldc-verify-plugin
 **bcquality** (Microsoft's BCQuality, from its own marketplace). Add BCQuality's
 marketplace first, or the install stops with *"Is the bcquality marketplace added?"*.
 
-<img src="../docs/assets/images/claude-code-install-en.svg" alt="Install ALDC for Claude Code 6.0.9 in four steps" width="760">
+<img src="../docs/assets/images/claude-code-install-en.svg" alt="Install ALDC for Claude Code 6.0.10 in four steps" width="760">
 
 ### 1. From the marketplace (recommended)
 
@@ -63,7 +63,7 @@ claude plugin marketplace update aldc-marketplace
 claude plugin update aldc@aldc-marketplace
 ```
 
-Open a new session and check that `/plugin` shows `aldc` 6.0.9. The project files copied by
+Open a new session and check that `/plugin` shows `aldc` 6.0.10. The project files copied by
 `/aldc:al-initialize` (rules, `CLAUDE.md`) are updated separately: run it again and review
 the preview.
 
@@ -223,7 +223,7 @@ When a session stops partway, the next one is told at start which requirement is
 
 ## Unattended factory
 
-**Status (6.0.9).** The local factory (`factory.js`) is available, with human review and sign-off: a person approves the spec, checks the `signoff` list and reviews the branch before it is merged. Without a test command, tests are compiled but not run. The GitHub issue-label trigger is still a preview: it has not run on GitHub yet.
+**Status (6.0.10).** The local factory (`factory.js`) is available, with human review and sign-off: a person approves the spec, checks the `signoff` list and reviews the branch before it is merged. Without a test command, tests are compiled but not run. The GitHub issue-label trigger is still a preview: it has not run on GitHub yet.
 
 `tools/factory/factory.js <req>` takes an approved spec to an integrated, reviewed branch with no human in between. It is a dependency-free Node runner that decides the order and enforces the caps. It never calls a model itself.
 
@@ -241,7 +241,7 @@ node tools/factory/factory.js <req> --project . --host claude --verify "<compile
 
 ### On GitHub Copilot CLI (preview)
 
-Copilot CLI loads this plugin as it is. Measured with Copilot CLI 1.0.124 running offline against a stub model: the factory finishes, each role is delegated to its `aldc:` agent, the plugin's hooks act, and `aldc-verify` 0.4.3 stops AL that does not compile. A first run with GitHub's models on Windows (Copilot CLI 1.0.125, the agents' own model resolved to `claude-sonnet-5.5`) got through research and the cut, with delegation and cost recorded, and stopped at the tickets: there `Bash` gives an agent no shell. Since 6.0.6 the agents that need a shell also list `execute`, which that CLI turns into `powershell` on Windows and `bash` elsewhere. With that fix the factory finished on Windows with GitHub's models (plugin 6.0.6, `aldc-verify` 0.4.3, an existing AL app with two tickets): 1.84 USD, under 12 minutes, each ticket built in its worktree at the first try and compiled green, and the delivered AL compiles with no errors. That run also showed the final review letting a `NEEDS_REVISION` pass, which 6.0.7 corrects. A second run on Windows with 6.0.7 confirmed that correction and showed the role that cuts the tickets building them itself in the main checkout; since 6.0.8 the runner undoes that and the crew builds them. A third run with 6.0.8 confirmed it (the cutter stopped after the cut, both tickets were built in their worktrees and merged) and was blocked by the runner itself: a build command with a wrong path was taken for a red build, and the permission lines of one ticket were dropped because its implementer wrote them in a shape the runner did not read. 6.0.9 corrects both, checks the build command before any role runs, resumes tickets that a red build blocked, and uses `aldc-verify`'s compile check when no `--verify` is given (see the changelog). The credit cap, the certified BCQuality review on this host and `agent` mode on Windows are still open.
+Copilot CLI loads this plugin as it is. Measured with Copilot CLI 1.0.124 running offline against a stub model: the factory finishes, each role is delegated to its `aldc:` agent, the plugin's hooks act, and `aldc-verify` 0.4.3 stops AL that does not compile. A first run with GitHub's models on Windows (Copilot CLI 1.0.125, the agents' own model resolved to `claude-sonnet-5.5`) got through research and the cut, with delegation and cost recorded, and stopped at the tickets: there `Bash` gives an agent no shell. Since 6.0.6 the agents that need a shell also list `execute`, which that CLI turns into `powershell` on Windows and `bash` elsewhere. With that fix the factory finished on Windows with GitHub's models (plugin 6.0.6, `aldc-verify` 0.4.3, an existing AL app with two tickets): 1.84 USD, under 12 minutes, each ticket built in its worktree at the first try and compiled green, and the delivered AL compiles with no errors. That run also showed the final review letting a `NEEDS_REVISION` pass, which 6.0.7 corrects. A second run on Windows with 6.0.7 confirmed that correction and showed the role that cuts the tickets building them itself in the main checkout; since 6.0.8 the runner undoes that and the crew builds them. A third run with 6.0.8 confirmed it (the cutter stopped after the cut, both tickets were built in their worktrees and merged) and was blocked by the runner itself: a build command with a wrong path was taken for a red build, and the permission lines of one ticket were dropped because its implementer wrote them in a shape the runner did not read. 6.0.9 corrects both, checks the build command before any role runs, resumes tickets that a red build blocked, and uses `aldc-verify`'s compile check when no `--verify` is given. With 6.0.9 that blocked run was resumed on Windows with no `--verify` and finished: 285 seconds, 1.01 USD, nothing built twice, the permission lines added by the integration step, the build green and the nine criteria met in the final review (see the changelog). A complete run from a fresh project with that version is still to do. The credit cap, the certified BCQuality review on this host and `agent` mode on Windows are still open.
 
 Copilot CLI does not install a plugin's dependencies, so install the three plugins:
 
@@ -301,7 +301,7 @@ CI-gated steps.
 
 ## En castellano
 
-**Versión actual: 6.0.9**, la que instala el marketplace y la que ejecuta la fábrica local.
+**Versión actual: 6.0.10**, la que instala el marketplace y la que ejecuta la fábrica local.
 
 **Requisitos.** Claude Code CLI reciente (2.1.278 o posterior), Node.js 20+ en el `PATH`, Git,
 un compilador AL (`alc.exe` de la extensión AL Language de VS Code en Windows, o la
@@ -309,7 +309,7 @@ herramienta dotnet `al` en cualquier plataforma), un proyecto AL con `app.json` 
 símbolos en `.alpackages`, y el marketplace de BCQuality. Opcionales: Python 3.9+ para
 Doctor y un sandbox de Business Central. ALDC no instala ninguno de ellos.
 
-<img src="../docs/assets/images/claude-code-install-es.svg" alt="Instala ALDC para Claude Code 6.0.9 en cuatro pasos" width="760">
+<img src="../docs/assets/images/claude-code-install-es.svg" alt="Instala ALDC para Claude Code 6.0.10 en cuatro pasos" width="760">
 
 **Instalación desde el marketplace (recomendada):**
 
@@ -345,7 +345,9 @@ Una tercera ejecución con la 6.0.8 lo confirmó y se bloqueó por la propia fá
 compilación roja un comando de compilación con la ruta mal escrita y perdió las líneas de
 permisos de un ticket. La 6.0.9 lo corrige, comprueba el comando antes de gastar en ningún
 rol, reanuda los tickets que una compilación roja dejó bloqueados y, si no se le pasa
-`--verify`, compila con `aldc-verify`.
+`--verify`, compila con `aldc-verify`. Con la 6.0.9 esa ejecución bloqueada se reanudó en
+Windows y terminó: 285 segundos, 1,01 USD, sin construir nada dos veces y con los nueve
+criterios cumplidos en la revisión final.
 Copilot CLI no instala las dependencias de un plugin: los comandos
 de instalación de los tres plugins y las variables están en
 [On GitHub Copilot CLI (preview)](#on-github-copilot-cli-preview). Se lanza con
