@@ -249,7 +249,7 @@ test('6.0.8: a cutter that builds the tickets itself is undone, and the crew bui
   // The crew built the tickets: three implementers, a reporter, and none of the cutter's code on the branch.
   assert.strictEqual(calls.filter((c) => c.role === 'implementer').length, 3);
   assert.ok(calls.some((c) => c.role === 'reporter'), 'the report is written by the reporter');
-  assert.strictEqual(fs.readFileSync(path.join(dir, 'demo-complete.md'), 'utf8'), '# Done\n');
+  assert.match(fs.readFileSync(path.join(dir, 'demo-complete.md'), 'utf8'), /^# Done\n\n\*\*Factory cost \(written by the runner\):\*\* /);
   assert.ok(!fs.existsSync(path.join(root, 'App', 'src', 'Cutter.Codeunit.al')));
   assert.doesNotMatch(fs.readFileSync(path.join(root, 'App', 'app.json'), 'utf8'), /changedByTheCutter/);
   assert.match(fs.readFileSync(path.join(dir, 'tickets', 'T-01.result.md'), 'utf8'), /\*\*Integration:\*\* merged/);
@@ -862,6 +862,90 @@ test('6.0.9: with no verify command the CLI offers aldc-verify when it is instal
   assert.strictEqual(off.run.outcome, 'finished', off.run.reason);
   assert.ok(off.run.steps.filter((s) => s.kind === 'verify').every((s) => s.result === 'not-run'));
   assert.ok(!off.run.steps.some((s) => s.kind === 'verify-command'));
+});
+
+// 6.0.11: what Javier's first complete run on Windows from a new project showed (cronus-042, 6.0.10).
+const APPROVED_WITH = (findings, verdict = 'APPROVED_WITH_RECOMMENDATIONS') => `Done.\n\n### Review-Report (JSON)\n\n\`\`\`json\n${JSON.stringify({ review: { verdict, security: {} }, findings })}\n\`\`\`\n`;
+const TOOLTIP = { id: 'native:style:cue-tooltip-wording', severity: 'minor', actionable: true, message: 'The ToolTip has no punctuation after "you"', location: { file: 'App/src/T-01.Codeunit.al', line: 2 }, 'fix-hint': 'Add the missing sentence break.', 'suggested-code': "ToolTip = 'Specifies the incidents assigned to you. Resolved ones are excluded.';" };
+const NOT_FIXABLE = { id: 'agent:tests-not-run', severity: 'minor', actionable: false, message: 'No test ran' };
+const NOTE = { id: 'agent:note', severity: 'info', message: 'The reviewer did not run the build' };
+
+test('6.0.11: the minor findings of an approved review get one correction and one more review', async () => {
+  const { root, dir } = project();
+  let reviews = 0;
+  const s = script((c) => {
+    if (c.role === 'spec-reviewer') return { cost: 0.4, text: APPROVED_WITH(++reviews === 1 ? [TOOLTIP, NOT_FIXABLE, NOTE] : [{ ...TOOLTIP, id: 'native:style:another' }]) };
+    if (c.role === 'integrator' && /left these minor findings/.test(c.prompt)) return { cost: 0.1, files: { 'App/src/T-01.Codeunit.al': 'codeunit 50100 "Feature T-01"\n{\n    // tooltip corrected\n}\n' } };
+    return null;
+  });
+  const { run, calls } = await factory(root, s);
+  assert.strictEqual(run.outcome, 'finished', run.reason);
+  assert.strictEqual(F.minorFindings(F.reviewReport(APPROVED_WITH([TOOLTIP, NOT_FIXABLE, NOTE, TOOLTIP]))).length, 1);
+  const brief = calls.find((c) => c.role === 'integrator' && /left these minor findings/.test(c.prompt)).prompt;
+  assert.match(brief, /- The ToolTip has no punctuation after "you" \(App\/src\/T-01\.Codeunit\.al:2\)\n {2}Fix hint: Add the missing sentence break\.\n {2}Suggested code: ToolTip = 'Specifies the incidents assigned to you\./);
+  assert.doesNotMatch(brief, /No test ran|did not run the build/);
+  const logged = run.steps.filter((x) => x.kind === 'review');
+  assert.strictEqual(logged.length, 2, 'one more review, and the minor findings of that one are only reported');
+  assert.deepStrictEqual([logged[0].minor, logged[0].minorCorrection], [['native:style:cue-tooltip-wording'], 'sent to the integration step']);
+  assert.deepStrictEqual([logged[1].minor, logged[1].minorCorrection], [['native:style:another'], 'not made: one correction already made']);
+  const fix = run.steps.find((x) => x.kind === 'minor-correction');
+  assert.deepStrictEqual([fix.result, fix.files], ['committed', ['App/src/T-01.Codeunit.al']]);
+  assert.match(git(root, 'log', '--format=%s', '-1'), /^fix\(demo\): final review recommendations$/);
+  assert.match(git(root, 'show', 'HEAD:App/src/T-01.Codeunit.al'), /tooltip corrected/);
+  assert.ok(!calls.some((c) => c.role === 'integrator' && /build is red/.test(c.prompt)), 'no fixer for a correction of minor findings');
+  // The report file is the last review's, and the ticket results name its verdict.
+  assert.match(fs.readFileSync(path.join(dir, 'demo-review-final.json'), 'utf8'), /native:style:another/);
+  // Entries that were read are in the log, and the wave says how many tickets ran at once.
+  const shared = run.steps.filter((x) => x.kind === 'shared' && !x.by);
+  assert.deepStrictEqual(shared.map((x) => [x.ticket, x.entries, x.files]).sort(), [['T-01', 1, [PERMS]], ['T-02', 1, [PERMS]], ['T-03', 1, [PERMS]]]);
+  const wave = run.steps.find((x) => x.kind === 'wave');
+  assert.ok(wave.parallel <= wave.tickets.length, `parallel ${wave.parallel} for ${wave.tickets.length} tickets`);
+});
+
+test('6.0.11: a correction of minor findings never stops a run: it can be turned off, change nothing, fail to build or be skipped for the budget', async () => {
+  const minor = (extra = () => null) => script((c) => extra(c) || (c.role === 'spec-reviewer' ? { cost: 0.4, text: APPROVED_WITH([TOOLTIP]) } : null));
+  const review = (run) => run.steps.filter((x) => x.kind === 'review');
+  // Turned off: one review, and the finding stays in the review file.
+  const off = await factory(project().root, minor(), { minor: 'report' });
+  assert.strictEqual(off.run.outcome, 'finished', off.run.reason);
+  assert.deepStrictEqual(review(off.run).map((x) => x.minorCorrection), ['not made: turned off (minor: report)']);
+  assert.ok(!off.calls.some((c) => /left these minor findings/.test(c.prompt)));
+  // The integration step changes nothing: no second review.
+  const none = await factory(project().root, minor((c) => (c.role === 'integrator' && /left these minor findings/.test(c.prompt) ? { text: 'Left as it is: a design decision.' } : null)));
+  assert.strictEqual(none.run.outcome, 'finished', none.run.reason);
+  assert.strictEqual(none.run.steps.find((x) => x.kind === 'minor-correction').result, 'no change');
+  assert.strictEqual(review(none.run).length, 1);
+  // The correction does not build: it is set aside in a stash, no fixer is sent, and the run finishes.
+  const { root } = project();
+  const check = path.join(root, 'check.js');
+  fs.writeFileSync(check, `if (require('fs').existsSync('App/src/Polish.Codeunit.al')) { console.error('App/src/Polish.Codeunit.al(1,1): error AL0104: Syntax error'); process.exit(1); }`);
+  const red = await factory(root, minor((c) => (c.role === 'integrator' && /left these minor findings/.test(c.prompt) ? { files: { 'App/src/Polish.Codeunit.al': 'broken' } } : null)), { verify: `node "${check}"` });
+  assert.strictEqual(red.run.outcome, 'finished', red.run.reason);
+  const aside = red.run.steps.find((x) => x.kind === 'minor-correction');
+  assert.deepStrictEqual([aside.result, aside.reason, aside.files], ['set aside', 'the build is red with it', ['App/src/Polish.Codeunit.al']]);
+  assert.ok(!fs.existsSync(path.join(root, 'App', 'src', 'Polish.Codeunit.al')));
+  assert.match(git(root, 'stash', 'list'), /correction of minor review findings that did not build/);
+  assert.ok(!red.calls.some((c) => c.role === 'integrator' && /build is red/.test(c.prompt)));
+  assert.strictEqual(review(red.run).length, 1);
+  // Not enough budget left for a correction, a review and the rest: reported, not corrected.
+  // A review of 2 USD leaves 5.3 of 9.5: less than the three times its cost that the correction asks for.
+  const crew = { ...CREW0(), caps: { budgetUsd: 9.5, hours: 2, retries: 2 } };
+  const poor = await factory(project().root, script((c) => (c.role === 'spec-reviewer' ? { cost: 2, text: APPROVED_WITH([TOOLTIP]) } : null)), { crew });
+  assert.strictEqual(poor.run.outcome, 'finished', poor.run.reason);
+  assert.deepStrictEqual(review(poor.run).map((x) => x.minorCorrection), ['not made: not enough of the run budget left']);
+});
+
+test('6.0.11: the reporter is given the cost so far, and the runner writes the run total under the report', async () => {
+  const { root, dir } = project();
+  const s = script((c) => (c.role === 'reporter' ? { cost: 0.1, files: { '.github/plans/demo/demo-complete.md': '# Done\n\nCost: about 2.6 USD.\n\n**Factory cost (written by the runner):** 9.99 USD and 1 s in the run that finished. Source: factory-run.json.\n' } } : null));
+  const { run, calls } = await factory(root, s);
+  assert.strictEqual(run.outcome, 'finished', run.reason);
+  // 0.2 + 0.3 + 3 x 0.5 + 0.2 + 0.4 before the reporter, over 8 role steps (the validator costs nothing here).
+  assert.match(calls.find((c) => c.role === 'reporter').prompt, /the runner's own sum so far is 2\.60 USD over 8 role steps\. Give that figure as the cost up to the report and do not add the costs up yourself/);
+  const report = fs.readFileSync(path.join(dir, 'demo-complete.md'), 'utf8');
+  assert.strictEqual(report.match(/Factory cost \(written by the runner\)/g).length, 1, 'one line, replaced when it is there');
+  assert.match(report, /^# Done\n\nCost: about 2\.6 USD\.\n\n\*\*Factory cost \(written by the runner\):\*\* 2\.70 USD and \d+ s in the run that finished\. Source: factory-run\.json\.\n$/);
+  assert.strictEqual(run.cost, 2.7);
 });
 
 test('the branch carries what ships: not the plans, the audits, or what another host left in the project', async () => {
