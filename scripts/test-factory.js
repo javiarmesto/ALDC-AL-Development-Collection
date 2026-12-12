@@ -139,7 +139,7 @@ test('an empty ticket whose objects are already on the branch is closed, not reb
   assert.strictEqual(calls.filter((c) => c.ticket === 'T-03').length, 1, 'not rebuilt');
   assert.deepStrictEqual(run.steps.find((x) => x.kind === 'satisfied').objects.map((o) => o.id), [50120]);
   assert.match(fs.readFileSync(path.join(dir, 'tickets', 'T-03.result.md'), 'utf8'), /already on aldc\/demo \(codeunit 50120/);
-  assert.match(fs.readFileSync(path.join(dir, 'tickets', 'T-01.result.md'), 'utf8'), /\*\*Review:\*\* pending final review/);
+  assert.match(fs.readFileSync(path.join(dir, 'tickets', 'T-01.result.md'), 'utf8'), /\*\*Review:\*\* final review APPROVED \(demo-review-final\.json\)/);
   // The validator refuses the cut that caused it: a ticket whose only objects are shared permission sets.
   fs.appendFileSync(path.join(dir, 'tickets', 'T-03.md'), '\n## Objects\n\n| Type | ID | Name | New / extends |\n|---|---|---|---|\n| PermissionSet | 50121 | Demo | new |\n');
   assert.match(T.validate(root, 'demo').problems.join('\n'), /T-03\.md: its only objects are permission sets in shared_files/);
@@ -772,6 +772,12 @@ test('6.0.9: tickets blocked by a red build after their merge are checked again 
   assert.deepStrictEqual(second.run.steps.find((s) => s.kind === 'resume').recheck, ['T-01', 'T-02', 'T-03']);
   assert.strictEqual(second.calls.filter((c) => c.role === 'implementer').length, 0);
   assert.match(fs.readFileSync(path.join(dir, 'tickets', 'T-01.result.md'), 'utf8'), /\*\*Status:\*\* done .* \*\*Wave:\*\* resumed/);
+  // 6.0.10: what the first run left does not outlive the run that gets past it.
+  assert.ok(fs.existsSync(path.join(dir, 'blocked.md')) === false, 'blocked.md of the first run is gone');
+  assert.deepStrictEqual(second.run.steps.find((s) => s.kind === 'unblocked').removed, 'blocked.md');
+  assert.ok(!first.run.steps.some((s) => s.kind === 'unblocked'));
+  for (const id of ['T-01', 'T-02', 'T-03']) assert.match(fs.readFileSync(path.join(dir, 'tickets', `${id}.result.md`), 'utf8'), /\*\*Review:\*\* final review APPROVED \(demo-review-final\.json\)/);
+  assert.match(second.calls.find((c) => c.role === 'reporter').prompt, /The run is still open while you write, so its outcome in factory-run\.json reads "running"/);
 });
 
 test('6.0.9: shared-file entries are read in the shapes implementers write them', () => {
