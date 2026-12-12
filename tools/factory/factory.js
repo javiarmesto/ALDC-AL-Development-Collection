@@ -10,6 +10,7 @@
 //
 //   node factory.js <req> [--project .] [--host <name>] [--crew crew.json] [--budget 15] [--hours 2]
 //                        [--parallel N] [--verify "<cmd>"|none] [--test "<cmd>"] [--certified "<cmd>"] [--request <file>]
+//                        [--minor fix|report]
 // With no --verify and none in the crew, aldc-verify's compile check is used when that plugin is installed.
 // Exit 0 finished, 1 blocked (blocked.md says why), 3 tool failure.
 const fs = require('fs');
@@ -148,7 +149,17 @@ function gating(report) {
   return [{ id: 'runner:needs-revision', severity: 'major', message: `the review verdict is NEEDS_REVISION but it lists no blocker or major finding${unmet.length ? `; unmet criteria: ${unmet.join(', ')}` : ''}${basis ? `. Reviewer's note: ${basis}` : ''}` }];
 }
 
-/** First line of a failed command's output worth reading: an error line, else the first non-empty one. */
+/** 6.0.11: minor findings a reviewer marks actionable, read where gating() reads them. They never gate;
+ * the runner sends them to one correction (cronus-042 on Windows shipped a tooltip with a missing
+ * sentence break that the review had found, with the corrected line in the finding). */
+function minorFindings(report) {
+  const top = report?.review ? report : report?.['Review-Report'] || report || {};
+  const seen = new Set();
+  return [top.findings, (top.review || {}).findings].flatMap((l) => (Array.isArray(l) ? l : []))
+    .filter((f) => f && String(f.severity || '').toLowerCase() === 'minor' && f.actionable !== false && (f.message || f.title))
+    .filter((f) => { const key = f.id || f.message || JSON.stringify(f); if (seen.has(key)) return false; seen.add(key); return true; });
+}
+
 /** The start of a text for the run log: enough to see what a role said, not its whole answer. */
 function clip(text, max = 600) {
   const t = String(text || '').trim();
@@ -254,6 +265,12 @@ const P = {
     ].join('\n');
   },
   fix: (req, what) => `Integration step of requirement ${req} on its branch, in pre-approved mode. Fix this and change nothing else:\n\n${what}`,
+  minor: (req, findings) => [
+    `Integration step of requirement ${req} on its branch, in pre-approved mode. The final review approved the work and left these minor findings. Correct each one with the smallest change that settles it, and change nothing else:`, '',
+    ...findings.map((f) => [`- ${f.message || f.title} (${f.location?.file || ''}:${f.location?.line || ''})`,
+      ...(f['fix-hint'] ? [`  Fix hint: ${f['fix-hint']}`] : []), ...(f['suggested-code'] ? [`  Suggested code: ${String(f['suggested-code']).trim()}`] : [])].join('\n')),
+    '', 'Leave a finding as it is when settling it would need a design decision or a change outside the files it names, and say which ones you left and why. The project must still compile.',
+  ].join('\n'),
   // 6.0.7: only say that a certified review follows when one is configured. Told so on a host with none,
   // a reviewer marked 15 BCQuality articles "covered by the certified review" that never ran (cronus-042).
   reviewer: (req, dir, files, criteria, certified = true, evidence = '') => [
@@ -275,7 +292,7 @@ const P = {
     '- Code: the app and test folders of this project.',
     'Return the Validation-Report JSON block.',
   ].join('\n'),
-  reporter: (req, dir, sign = []) => `This requirement was built by the ALDC factory runner (tools/factory/factory.js), not by the Conductor: attribute each step to the runner and the crew role that ran it, as factory-run.json records. Write the final report ${path.join(dir, `${req}-complete.md`)} for requirement ${req} from the plan-complete template, consolidating every tickets/T-NN.result.md, factory-run.json, the review files, traceability.md and ${req}-validation.json in ${dir}. Under Requirement coverage, give one row per REQ with the traceability verdict and the validation verdict; list every partial, not covered and manual only point under Not verified with its missing part. Fill Verification, Not verified, Decisions taken without a human and Open risks from evidence only; write not-run with its reason for anything that was not executed. You only report: do not run a build, a test, a review or the certified BCQuality review yourself, and do not start another agent or CLI; what factory-run.json records as not-run stays not-run. The run is still open while you write, so its outcome in factory-run.json reads "running": the runner records it after your report, and that is not a risk to report.${sign.length ? ` Under Not verified, add a **Human sign-off** list with one line per item of factory-run.json's signoff (${sign.map((x) => x.domain).join(', ')}): the check, the objects and the cited criteria. The run is finished, not signed off, until a human does them.` : ''}`,
+  reporter: (req, dir, sign = [], cost = null) => `This requirement was built by the ALDC factory runner (tools/factory/factory.js), not by the Conductor: attribute each step to the runner and the crew role that ran it, as factory-run.json records. Write the final report ${path.join(dir, `${req}-complete.md`)} for requirement ${req} from the plan-complete template, consolidating every tickets/T-NN.result.md, factory-run.json, the review files, traceability.md and ${req}-validation.json in ${dir}. Under Requirement coverage, give one row per REQ with the traceability verdict and the validation verdict; list every partial, not covered and manual only point under Not verified with its missing part. Fill Verification, Not verified, Decisions taken without a human and Open risks from evidence only; write not-run with its reason for anything that was not executed. You only report: do not run a build, a test, a review or the certified BCQuality review yourself, and do not start another agent or CLI; what factory-run.json records as not-run stays not-run. The run is still open while you write, so its outcome in factory-run.json reads "running": the runner records it after your report, and that is not a risk to report.${cost ? ` Cost: the runner's own sum so far is ${cost.usd} USD over ${cost.roles} role steps. Give that figure as the cost up to the report and do not add the costs up yourself; your step and the retrospective come after it, and the runner writes the run total under your report when the run closes.` : ''}${sign.length ? ` Under Not verified, add a **Human sign-off** list with one line per item of factory-run.json's signoff (${sign.map((x) => x.domain).join(', ')}): the check, the objects and the cited criteria. The run is finished, not signed off, until a human does them.` : ''}`,
   retro: (req, dir, outcome) => [
     `Retrospective of the factory run of requirement ${req} (outcome: ${outcome}). Read ${path.join(dir, 'factory-run.json')} (the last run), blocked.md if present, the tickets/T-NN.result.md files and the review files in ${dir}.`,
     `Write ${path.join(dir, 'retro.md')} (replace it if it exists) with: what cost the most and why; retries, refusals and corrections with their cause; and concrete proposals to change rules, skills, crew.json or memory.md, each with the evidence that supports it.`,
@@ -326,6 +343,8 @@ async function runFactory(opts) {
   // 6.0.3: a Git Bash path in a command fails in cmd.exe on every try (pilot: 3 integrators fixed sound code).
   const commands = Object.fromEntries(Object.entries(given).map(([k, v]) => [k, nativePaths(v)]));
   if (opts.parallel) process.env.ALDC_PARALLEL = String(opts.parallel);
+  // 6.0.11: "fix" (default) sends the final review's minor findings to one correction; "report" only lists them.
+  const fixMinor = !/^(report|off|none|no)$/i.test(String(opts.minor ?? crew.minor ?? 'fix').trim());
   const dir = path.join(plansRoot(project), req);
   const logFile = path.join(dir, 'factory-run.json');
   const history = JSON.parse(read(logFile) || '{"runs":[]}');
@@ -563,7 +582,7 @@ async function runFactory(opts) {
         } else { setStatus(t.data.id, 'in-progress'); build.push(t); }
       }
       if (!build.length) continue;
-      note('wave', { wave, tickets: build.map((t) => t.data.id), parallel: w.parallel });
+      note('wave', { wave, tickets: build.map((t) => t.data.id), parallel: Math.min(Number(w.parallel) || build.length, build.length) });
       // Implement in parallel, each ticket in its own worktree cut from the integration branch.
       const jobs = build.map((t) => {
         const n = (tries[t.data.id] = (tries[t.data.id] || 0) + 1);
@@ -599,6 +618,8 @@ async function runFactory(opts) {
           fs.writeFileSync(sharedFile(t.data.id), JSON.stringify(entries, null, 2) + '\n');
           const unread = declared.length > 0 && !parsed.length;
           if (earlier || unread) note('shared', { ticket: t.data.id, entries: parsed.length, declared, section: !section ? 'missing' : earlier ? 'in an earlier answer' : 'present', ...(unread ? { handed: 'integrator', ...(written ? { written: clip(written, 1200) } : { answer: clip(res.text) }) } : {}) });
+          // 6.0.11: and entries that were read are logged as well: a run that went well left no trace of them.
+          else if (parsed.length) note('shared', { ticket: t.data.id, entries: parsed.length, declared, section: 'present', files: [...new Set(parsed.map((e) => e.file))] });
           merged.push({ t, r, entries }); continue;
         }
         if (fs.existsSync(wt)) I.discard(project, wt);
@@ -638,19 +659,49 @@ async function runFactory(opts) {
       return [`Evidence from the runner (you have no shell): build ${said('verify')}; tests ${said('test')}. Treat not-run as not-run.`,
         `Diff against the base ${String(from).slice(0, 12)}${cut ? ' (first 60000 characters; read the files for the rest)' : ''}:`, '', diff.slice(0, 60000) || '(empty)'].join('\n');
     };
-    for (let i = 0; i < 2; i++) {
+    // One correction for gating findings and, since 6.0.11, one for minor ones: three reviews at most.
+    const corrected = { gating: false, minor: false };
+    for (let i = 0; ; i++) {
       const res = await step('spec-reviewer', { prompt: P.reviewer(req, dir, changed(), read(path.join(dir, 'tickets', 'criteria.md')), !!commands.certified, reviewEvidence(base)), attempt: i + 1 });
       const report = reviewReport(res.text);
       if (!report) throw new Blocked('the final review returned no Review-Report JSON');
       fs.writeFileSync(finalFile, JSON.stringify(report, null, 2) + '\n');
       const g = gating(report);
+      const m = g.length ? [] : minorFindings(report);
+      // A correction of minor findings costs an integrator and one more review: it is skipped when the
+      // run could not also pay for what follows (validation, report), so it never blocks a run on a cap.
+      const last = run.steps.filter((x) => x.kind === 'role' && x.role === 'spec-reviewer').at(-1) || {};
+      const why = !m.length ? null : !fixMinor ? 'turned off (minor: report)' : corrected.minor ? 'one correction already made' :
+        caps.budgetUsd - spent() - reserved < 3 * (last.cost || 0) ? 'not enough of the run budget left' :
+        caps.hours * 3600e3 - (Date.now() - started) < 3000 * (last.seconds || 0) ? 'not enough of the run time left' : null;
       // 6.0.8: the log names what gated; the report file is overwritten by the next attempt.
-      note('review', { axis: 'spec', verdict: (report.review || report['Review-Report']?.review || {}).verdict || null, gating: g.length, ...(g.length ? { findings: g.map((f) => ({ id: f.id || null, severity: f.severity || null, message: clip(f.message || f.title || '', 300) })) } : {}) });
-      if (!g.length) break;
-      if (i === 1) throw new Blocked(`the final review still has ${g.length} gating finding(s) after one correction`);
-      await step('integrator', { prompt: P.fix(req, g.map((f) => `- ${f.message || f.title} (${f.location?.file || ''}:${f.location?.line || ''})`).join('\n')) });
-      if (!(await greenOrFix('review correction'))) throw new Blocked('the review correction does not build');
-      note('commit', I.commitIntegration(project, req, `fix(${req}): final review findings`));
+      note('review', { axis: 'spec', verdict: (report.review || report['Review-Report']?.review || {}).verdict || null, gating: g.length, ...(g.length ? { findings: g.map((f) => ({ id: f.id || null, severity: f.severity || null, message: clip(f.message || f.title || '', 300) })) } : {}),
+        ...(m.length ? { minor: m.map((f) => f.id || clip(f.message || f.title, 80)), minorCorrection: why ? `not made: ${why}` : 'sent to the integration step' } : {}) });
+      if (g.length) {
+        if (corrected.gating) throw new Blocked(`the final review still has ${g.length} gating finding(s) after one correction`);
+        corrected.gating = true;
+        await step('integrator', { prompt: P.fix(req, g.map((f) => `- ${f.message || f.title} (${f.location?.file || ''}:${f.location?.line || ''})`).join('\n')) });
+        if (!(await greenOrFix('review correction'))) throw new Blocked('the review correction does not build');
+        note('commit', I.commitIntegration(project, req, `fix(${req}): final review findings`));
+        continue;
+      }
+      if (!m.length || why) break;
+      corrected.minor = true;
+      const before = shipping();
+      await step('integrator', { prompt: P.minor(req, m) });
+      const touched = [...shipping()].filter((f) => !before.has(f));
+      if (!touched.length) { note('minor-correction', { result: 'no change' }); break; }
+      // One build check and no fixer: a correction of minor findings that does not build is set aside in
+      // a git stash, and the run goes on with the code the review approved.
+      const v = shell('verify', commands.verify, { stage: 'minor findings' });
+      const t = v.ok ? shell('test', commands.test, { stage: 'minor findings' }) : { ok: true };
+      if (!(v.ok && t.ok)) {
+        const aside = I.setAside(project, touched, `aldc factory ${req}: correction of minor review findings that did not build`);
+        note('minor-correction', { result: 'set aside', reason: v.ok ? 'the tests fail with it' : v.cannotRun ? 'the build could not be checked' : 'the build is red with it', stash: aside.ref || null, files: touched });
+        break;
+      }
+      const c = I.commitIntegration(project, req, `fix(${req}): final review recommendations`);
+      note('minor-correction', { result: 'committed', commit: c.commit || null, files: c.files || touched });
     }
     // 6.0.10: the ticket results were written before the review; they now say how it ended.
     const verdict = (() => { const r = JSON.parse(read(finalFile) || '{}'); return (r.review || r['Review-Report']?.review || {}).verdict || 'passed'; })();
@@ -705,7 +756,7 @@ async function runFactory(opts) {
     // it, and the reporter listed its reason as an open risk. A run that blocks from here writes it again.
     if (fs.existsSync(path.join(dir, 'blocked.md'))) { fs.rmSync(path.join(dir, 'blocked.md'), { force: true }); note('unblocked', { removed: 'blocked.md' }); }
     // 6. Final report, written by a role from the files.
-    if (!fs.existsSync(path.join(dir, `${req}-complete.md`))) { const before = shipping(); await step('reporter', { prompt: P.reporter(req, dir, run.signoff) }); contain('reporter', before); }
+    if (!fs.existsSync(path.join(dir, `${req}-complete.md`))) { const before = shipping(); await step('reporter', { prompt: P.reporter(req, dir, run.signoff, { usd: spent().toFixed(2), roles: run.steps.filter((x) => x.kind === 'role').length }) }); contain('reporter', before); }
     if (!fs.existsSync(path.join(dir, `${req}-complete.md`))) throw new Blocked('the reporter wrote no final report');
     run.outcome = 'finished'; save();
     await retro();
@@ -719,6 +770,15 @@ async function runFactory(opts) {
     await retro();
   } finally {
     run.seconds = Math.round((Date.now() - started) / 1000); run.cost = +spent().toFixed(4); save();
+    // 6.0.11: the report is written before the run closes, so its cost left out the reporter and the
+    // retrospective, and a model added the rest up (cronus-042: 1.52 in the report, 1.74 spent).
+    const done = path.join(dir, `${req}-complete.md`);
+    if (run.outcome === 'finished' && fs.existsSync(done)) {
+      const all = history.runs.filter((r) => typeof r.cost === 'number');
+      const line = `**Factory cost (written by the runner):** ${run.cost.toFixed(2)} USD and ${run.seconds} s in the run that finished${all.length > 1 ? `; ${all.reduce((n, r) => n + r.cost, 0).toFixed(2)} USD over the ${all.length} runs of this requirement` : ''}. Source: factory-run.json.`;
+      const body = read(done).replace(/\r?\n*\*\*Factory cost \(written by the runner\):\*\*[^\n]*\n?$/, '').replace(/\s+$/, '');
+      fs.writeFileSync(done, `${body}\n\n${line}\n`);
+    }
   }
   return run;
 }
@@ -730,10 +790,10 @@ async function main(argv) {
   const args = argv.slice(2);
   const opt = (name, d) => { const i = args.indexOf(name); if (i === -1) return d; const v = args[i + 1]; args.splice(i, 2); return v; };
   const project = opt('--project', '.'), hostName = opt('--host', process.env.ALDC_FACTORY_HOST || 'claude'), crewFile = opt('--crew');
-  const budget = opt('--budget'), hours = opt('--hours'), parallel = opt('--parallel');
+  const budget = opt('--budget'), hours = opt('--hours'), parallel = opt('--parallel'), minor = opt('--minor');
   const verify = opt('--verify'), test = opt('--test'), certified = opt('--certified'), request = opt('--request');
   const [req] = args;
-  if (!req) { console.error(`usage: factory.js <req> [--project .] [--host ${hosts().join('|')}] [--crew crew.json] [--budget USD] [--hours H] [--parallel N] [--verify cmd] [--test cmd] [--certified cmd]`); return 3; }
+  if (!req) { console.error(`usage: factory.js <req> [--project .] [--host ${hosts().join('|')}] [--crew crew.json] [--budget USD] [--hours H] [--parallel N] [--verify cmd] [--test cmd] [--certified cmd] [--minor fix|report]`); return 3; }
   let host;
   try { host = require(path.join(__dirname, 'hosts', `${hostName}.js`)).create({ project }); }
   catch (e) { console.error(`factory: no host adapter ${hostName} (${e.message}); available: ${hosts().join(', ')}`); return 3; }
@@ -741,11 +801,11 @@ async function main(argv) {
   if (budget) caps.budgetUsd = +budget;
   if (hours) caps.hours = +hours;
   try {
-    const run = await runFactory({ project, req, host, crew: crewFile ? JSON.parse(fs.readFileSync(crewFile, 'utf8')) : undefined, caps, parallel, verify, test, certified, request, findVerify: () => verifyCommand(findVerify()) });
+    const run = await runFactory({ project, req, host, crew: crewFile ? JSON.parse(fs.readFileSync(crewFile, 'utf8')) : undefined, caps, parallel, verify, test, certified, request, minor, findVerify: () => verifyCommand(findVerify()) });
     console.log(JSON.stringify({ outcome: run.outcome, reason: run.reason, cost: run.cost, seconds: run.seconds, steps: run.steps.length, ...(run.signoff?.length ? { signoff: run.signoff.map((x) => `${x.domain}: ${x.check} (${x.objects.join(', ') || 'objects not named'})`) } : {}) }));
     return run.outcome === 'finished' ? 0 : 1;
   } catch (e) { console.error(`factory: ${e.message}`); return 3; }
 }
 
 if (require.main === module) main(process.argv).then((code) => { process.exitCode = code; });
-module.exports = { signoff, clip, firstError, nativePaths, certifiedSpend, certifiedCommand, runFactory, sharedEntries, sharedSection, sharedFrom, declaredName, cannotRun, findVerify, verifyCommand, reviewReport, validationReport, gating, Blocked, main };
+module.exports = { signoff, clip, firstError, nativePaths, certifiedSpend, certifiedCommand, runFactory, sharedEntries, sharedSection, sharedFrom, declaredName, cannotRun, findVerify, verifyCommand, reviewReport, validationReport, gating, minorFindings, Blocked, main };

@@ -1,5 +1,5 @@
 {
-  "$comment": "ALDC factory crew (6.0.0). Each role runs as its own subsession through a host adapter (tools/factory/hosts/<host>.js). agent maps the role to that host's agent (a host with no entry, or null, runs a plain prompt). The copilot entries are the names Copilot CLI 1.0.124 gives the plugin's agents (plugin:agent), checked by loading the plugin in the CLI offline. budget is USD per call, timeoutMin minutes per call. caps bound the whole run. verify and test are shell commands run from the project root (null = not-run); certified is the certified BCQuality review command ({base} is replaced by the integration base commit, {budget} by the run budget left in USD; a certified-review.js command without {budget} gets --max-total-usd with it).",
+  "$comment": "ALDC factory crew (6.0.0). Each role runs as its own subsession through a host adapter (tools/factory/hosts/<host>.js). agent maps the role to that host's agent (a host with no entry, or null, runs a plain prompt). The copilot entries are the names Copilot CLI 1.0.124 gives the plugin's agents (plugin:agent), checked by loading the plugin in the CLI offline. budget is USD per call, timeoutMin minutes per call. caps bound the whole run. verify and test are shell commands run from the project root (null = not-run); certified is the certified BCQuality review command ({base} is replaced by the integration base commit, {budget} by the run budget left in USD; a certified-review.js command without {budget} gets --max-total-usd with it). minor is what the runner does with the minor findings of an approved final review: fix (one correction by the integrator and one more review) or report (list them only).",
   "roles": {
     "researcher":    { "agent": { "claude": "aldc:al-researcher", "copilot": "aldc:al-researcher" }, "budget": 2,   "timeoutMin": 25 },
     "cutter":        { "agent": { "claude": null, "copilot": null },                           "budget": 2,   "timeoutMin": 25 },
@@ -13,5 +13,6 @@
   "caps": { "budgetUsd": 15, "hours": 2, "retries": 2 },
   "verify": null,
   "test": null,
-  "certified": null
+  "certified": null,
+  "minor": "fix"
 }

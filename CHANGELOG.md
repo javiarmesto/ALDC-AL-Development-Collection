@@ -1,5 +1,46 @@
 # ALDC Changelog
 
+## [Claude Code plugin 6.0.11] - 2026-12-12
+
+What the first complete run from a new project on Windows showed (Copilot CLI, plugin 6.0.10): the run finished, and it shipped a defect its own review had found. `aldc` and `aldc-extras` move to 6.0.11.
+
+### Changed
+- **The minor findings of an approved final review get one correction.** The run approved the work with two minor findings and stopped there: a tooltip shipped as "Incidents assigned to you Resolved, closed and cancelled incidents are excluded.", with the corrected line already in the finding. The runner now sends the minor findings the reviewer marks actionable to the integrator once, with their fix hint and suggested code, and reviews once more; the review file and the ticket results are those of the last review. Minor findings of that second review are reported, not corrected again. Three reviews at most: one correction for gating findings, one for minor ones.
+- **That correction never stops a run.** It is checked with one build (and the tests, when there is a command) and no fixer: a correction that does not build is set aside in a git stash, logged with its reference, and the run goes on with the code the review approved. It is skipped, and logged as skipped, when the budget or the time left is under three times what the review took. An integrator that changes nothing ends it with no second review.
+- **`--minor report`** (or `"minor": "report"` in `crew.json`) keeps the behaviour of 6.0.10: the findings are listed and nothing is corrected. The `review` step of `factory-run.json` names the minor findings and what was done with them, and a `minor-correction` step gives the outcome (`committed`, `no change`, `set aside`).
+
+### Fixed
+- **Three figures for the cost of one run.** The report said 1.52 USD, the retrospective 1.62 and the run had spent 1.74: the report is written before the run closes, and a model added the steps up. The reporter is now given the runner's own sum up to its step, and when the run closes the runner writes one line under the report with the run total and, after a resume, the total over the runs of the requirement.
+- **The wave step said `parallel: 3` for two tickets.** It now gives how many ran at once.
+- **A ticket whose shared-file entries were read left no trace in the log**; only the unread ones did. Both are logged as a `shared` step now.
+
+### Measured on Windows (Copilot CLI, plugin 6.0.10, `aldc-verify` 0.4.3, GitHub's models, the same AL app, a new project)
+- Finished: 24 steps, 1.74 USD, 491 seconds, every role at its first attempt.
+- `aldc-verify` was found beside the plugin and compiled green before any change and after integration.
+- Both tickets were built in their worktrees and merged; the implementer of the ticket with shared files gave its two permission entries in a shape the runner read, and the integration step applied them.
+- The final review met the nine criteria with two minor findings; the validation gave both requirement points covered; the matrix gave both "met by review only" (no test command).
+- No `blocked.md`, the ticket results carry the verdict, and the report does not give the open run as a risk (the three corrections of 6.0.10).
+- Not exercised by this run: the hand-over to the integration step of entries the runner cannot read (6.0.9), since they were read.
+- Still open: 6.0.11 has not run on Windows; BCQuality is selected by keyword on that host, since the reviewer has no shell there, and there is no certified BCQuality review; there is no test command, so criteria about behaviour at runtime are met by reading the code only; the credit cap; `agent` mode on Windows.
+
+### En castellano
+
+Lo que enseñó la primera ejecución completa desde un proyecto nuevo en Windows (Copilot CLI, plugin 6.0.10): terminó, y entregó un defecto que su propia revisión había encontrado. `aldc` y `aldc-extras` pasan a la 6.0.11.
+
+**Cambiado**
+- **Los hallazgos menores de una revisión final aprobada reciben una corrección.** La ejecución aprobó el trabajo con dos hallazgos menores y ahí se quedó: se entregó un tooltip sin el punto entre dos frases, con la línea corregida ya escrita en el hallazgo. Ahora la fábrica manda al integrador, una sola vez, los hallazgos menores que el revisor marca como corregibles, y revisa una vez más. Como mucho hay tres revisiones.
+- **Esa corrección nunca detiene una ejecución.** Se comprueba con una compilación y sin enviar a nadie a arreglarla: si no compila, se aparta en un stash de git y la ejecución sigue con el código que la revisión aprobó. Se omite, y queda anotado, cuando no queda presupuesto o tiempo para pagarla y terminar.
+- **`--minor report`** (o `"minor": "report"` en `crew.json`) deja el comportamiento de la 6.0.10: los hallazgos solo se anotan.
+
+**Corregido**
+- **Tres cifras de coste para una misma ejecución** (1,52 en el informe, 1,62 en la retrospectiva, 1,74 gastados). El informe recibe ahora la suma que hace la fábrica, y al cerrar la ejecución la fábrica escribe el total bajo el informe.
+- **El paso de la oleada decía `parallel: 3` con dos tickets**; ahora dice cuántos se construyeron a la vez.
+- **Las entradas de ficheros compartidos que sí se leían no quedaban en el registro**; ahora quedan.
+
+**Medido en Windows**
+- Una ejecución completa desde un proyecto nuevo con la 6.0.10 terminó: 24 pasos, 1,74 USD, 491 segundos, todos los roles a la primera. Compiló en verde antes de tocar nada y tras integrar, construyó los dos tickets en sus worktrees, leyó y aplicó las líneas de permisos, y la validación dio por cubiertos los dos puntos del requisito.
+- Pendiente: la 6.0.11 no se ha ejecutado en Windows; la revisión certificada de BCQuality en el host de Copilot; no hay comando de pruebas; el tope de créditos; el modo `agent` en Windows.
+
 ## [Claude Code plugin 6.0.10] - 2026-12-12
 
 Three details of what a finished run leaves behind, found when the run blocked with 6.0.8 was resumed on Windows with 6.0.9. `aldc` and `aldc-extras` move to 6.0.10.
